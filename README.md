@@ -259,7 +259,7 @@ title: 三电平 SAR 的 ΔV 与全部码区间
 
 ## 状态
 
-P0–P4 全部落地,存储改造完成;v0.9.0 当前工作树 `npm test` **413** 条全绿(开发与验证步骤见 `AGENTS.md`)。
+P0–P4 全部落地,存储改造完成;v0.9.0 发布版本 `npm test` **413** 条全绿(开发与验证步骤见 `AGENTS.md`)。
 
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
@@ -278,7 +278,7 @@ P0–P4 全部落地,存储改造完成;v0.9.0 当前工作树 `npm test` **413*
 | v0.7.2 | 外部改动落盘保留视口(最小 diff + 滚动快照) + 图片预留固有尺寸不再顶跳 | ✅ |
 | v0.7.3 | 历史兜底覆盖 `notes/` 之外的已登记笔记(扫描捕获外部/Python 等写入) | ✅ |
 | v0.8.0 | 网页演示 `embed` 围栏 → 就地沙箱 iframe(2026-11-03 已发布) | ✅ |
-| v0.9.0 | 每栏三态(阅读/预览/源码)与只读防线;自适应工具栏「插入 / 更多」;左栏全文搜索与链接上下文(`/search`、`/links`);错误态/键盘焦点/QuickOpen 可达性;接入维护中心(`maintenance.json` + 维护段,验收 `accepted`:deterministic + behavior passed,21 trials);修复 DSH 0.3+ 下 `/dsh-notes/*` 路由鉴权 403(issue #1);截图保留旧版为已知限制 | 🚧 待发版(版本元数据已升到 0.9.0,提交/tag/Release 待收尾) |
+| v0.9.0 | 每栏三态(阅读/预览/源码)与只读防线;自适应工具栏「插入 / 更多」;左栏全文搜索与链接上下文(`/search`、`/links`);错误态/键盘焦点/QuickOpen 可达性;接入维护中心(`maintenance.json` + 维护段,验收 `accepted`:deterministic + behavior passed,21 trials);修复 DSH 0.3+ 下 `/dsh-notes/*` 路由鉴权 403(issue #1);截图保留旧版为已知限制 | ✅ 已发布(2026-12-23；tag [v0.9.0](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.9.0)，发布提交 `4b3e54f`) |
 
 项目规则与硬不变量见 [`AGENTS.md`](AGENTS.md);本项目已启用 project-context 长期记忆(`.agent-context/`)。
 
@@ -390,7 +390,7 @@ HMR 的 EventSource 在桌面壳下也取不到 —— 改 `lib/*.js` 通常需�
 | 平台 | 状态 | 证据 |
 | --- | --- | --- |
 | **WSL / Linux** | ✅ 历史版本实跑过；v0.9.0 本轮未单独复跑 | 旧基线 **250 条**全绿（Ubuntu 24.04 · node 22.19）；v0.9.0 的跨平台逻辑由喂 Win32 输入的 `platform-paths` 等靶子守住，但没有把本轮结果说成 Linux 实测 |
-| **Windows** | ✅ v0.9.0 当前工作树单测全绿（**真实 Windows 文件系统**） | `npm test` **413 条**全绿（Node v26.13.0；在真实文件系统/临时目录上跑完整套，含回收站、行尾保真、路径方言、阅读态真实 CM6 State 与检索/链接；计数含 issue #1 路由鉴权修复新增的 8 条回归，见 `AGENTS.md`） |
+| **Windows** | ✅ v0.9.0 发布版本单测全绿（**真实 Windows 文件系统**） | `npm test` **413 条**全绿（Node v26.13.0；在真实文件系统/临时目录上跑完整套，含回收站、行尾保真、路径方言、阅读态真实 CM6 State 与检索/链接；计数含 issue #1 路由鉴权修复新增的 8 条回归，见 `AGENTS.md`） |
 | **macOS** | ⚠️ 代码级推理，**没有真机** | 与 Linux 走同一条 POSIX 分支；下面列出的差异已在代码里处理，但未经真机验证 |
 
 怎么跑的（可复现）：在本目录先 `npm install`（装开发/测试依赖），再
