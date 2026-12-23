@@ -3,6 +3,207 @@
 本插件按 [语义化版本](https://semver.org/lang/zh-CN/) 打 tag;`v0.2.0` 是**首个带 tag 的发布**
 (0.1.0 是开发期的初始版本,当时没有打 tag,仓库里也没有 release)。
 
+## v0.9.0 — 三态阅读视图、全文搜索与链接上下文,自适应工具栏,接入维护中心并修复 DSH 0.3+ 路由鉴权 403(2026-12-23)
+
+### 新功能
+
+#### 每栏三态与只读阅读视图
+
+- 编辑器条右侧固定簇由「预览/源码」两态改为 **阅读 / 预览 / 源码** 三态分段按钮,可按栏独立切换;
+  模式随该工作区的标签/分屏布局一起持久化(`localStorage['dsh-notes:tabs:<workspaceKey>']` 里的
+  `PaneState.mode`)。v0.8.0 及更早的旧布局只有 `sourceMode` 布尔值:栏级/顶层 `sourceMode:true` → `source`,
+  `false`/缺失 → `preview`,**缺字段不会丢标签或布局**。默认仍是可编辑预览。
+- **阅读模式**复用同一份 CM6 文档与同一套预览装饰/块级 widget,但收成只读的精读视图:
+  - 只读防线四层:CM6 `readOnly` + `editable(false)`(`contenteditable=false`)+ 事务过滤器丢弃
+    任何**未带 `externalSync` 标注的改文档事务** + 不装 history/自动补全/编辑键位;带标注的外部重载、
+    历史恢复、撤销外部改动仍可写入。纯选区/滚动照常放行,内容区 `tabindex=0` 且 `aria-readonly="true"`,
+    保留 `Ctrl/Cmd+F` 搜索与键盘滚动;**保存(`Ctrl/Cmd+S`)只保存已有未落盘编辑,不会让阅读态变成可编辑**;
+  - 选区不再把加粗/链接/图片/公式/元数据还原成源码;任务复选框禁用,图片/公式/代码卡/chip 不点开;
+    表格不建输入框、不响应表内编辑;粘贴/拖入图片上传不注册,拖放笔记不进正文/不开标签,编辑右键菜单不出现;
+    工具栏只留「阅读 · 只读」标识与三态分段按钮,不渲染编辑工具条、插入/更多、历史与保存;
+  - 阅读排版:基准字号 `14.5px × 本区字号系数 + 宿主字号增量`,行高 1.78,行内光标隐藏;
+    正文最大宽度 `min(720px,100%)` 居中、上下留白更舒适;仍沿用「正文永不横滚、宽表格只滚自己」的
+    既有硬规则,窄右栏不会溢出;
+  - 阅读态仍可点击 `[[wiki]]` 链接与 http(s)/mailto 外部链接;外部链接点击**只在阅读态**启用,
+    预览/源码里点链接文字仍是落光标的既有手感。
+- 切模式使用当前文档 + 当前光标/滚动重建编辑器,`versionRef`/`dirtyRef` 原样保留,**不重读磁盘**,
+  800ms 自动保存窗口里刚打的字不会回退。
+
+#### 编辑器工具栏、标签条与可达性
+
+- 工具栏不再是固定的一行 22 个图标:**高频动作**直接露出(撤销/重做;容器够宽时还有标题 H▾、
+  粗体/斜体),其余归入带文字的 **「插入 ▾」**(链接/图片/网页演示/表格/公式/双链/代码块/分隔线)
+  与 **「更多 ▾」**(文本格式/标题 H1–H6+正文胶囊/段落/插入/历史版本)。按编辑器栏的**实际宽度**
+  (容器查询,不是视口宽度)逐级把整组收进「更多」;窄到放不下时「插入」按钮也收进「更多」,
+  但**旧 22 个动作一个不少**,由纯模型 `editor/toolbar-model.ts` 归组并加回归守卫。
+- 整篇动作(历史版本 / 三态分段 / 保存)固定在右侧,不参与工具栏横向滚动;
+  右键菜单、快捷键、`[[` 补全与旧行为保持不变。
+- 工具栏菜单打开即聚焦第一项,方向键循环、Home/End 直达首尾;Esc/Tab 关闭并把焦点还给触发按钮;
+  菜单项是带文字的 `menuitem`。标题弹层/更多菜单共用同一套 `ActionMenu` 与纯导航函数。
+- 标签条改为**只横向滚动标签自身**,右侧固定「打开」(放大镜 + 文字,仍是快速打开)、分屏、合并,
+  标签再多也不会把入口挤出可视区;标签支持 Enter/Space 激活,并同步活动栏与「当前活动笔记」。
+- QuickOpen 补全 `dialog/combobox/listbox/option` ARIA、`aria-activedescendant`、方向键高亮项
+  自动滚入视野、关闭后把焦点还给打开前的控件;`Aa` 字号浮层 Esc 关闭后焦点回到按钮;
+  未读空态/读取失败不再混说:「读取失败」时树面板不再同时显示「这个工作区还没有笔记」,
+  标题栏按 `tree===null && !loading` 显示「读取失败」,编辑器载入失败只显示错误条,错误关闭按钮有
+  `aria-label`;QuickOpen 等浮层使用宿主菜单材质(`--dsw-specific-menu` + `backdrop-filter`)。
+
+#### 跨已登记笔记的字面全文搜索(GET `/dsh-notes/search`)
+
+- 左栏新增「搜索」标签页(左列现为 **文件 / 大纲 / 搜索 / 链接**),跨**当前工作区已登记笔记**检索:
+  **字面、不区分大小写、逐行子串**匹配(查询去首尾空白;不是正则、不跨行、不拆词),正文**包含 frontmatter**。
+  不搜索未登记文件、回收站、其它工作区或跨工作区只读映射;`collectRegisteredNotes` 同时校验
+  Markdown 路径在工作区根内、realpath 归一后仍在根内、且不落在 `.dsh-notes/` / `.trash/`,
+  挡住目录穿越/符号链接逃逸与插件数据目录。
+- 只读、**无持久索引、无缓存**:每次调用现场顺序读盘(每 20 篇让出一次事件循环),外部改动下一次搜索
+  即可见,搜索不写任何文件/索引/历史。空或纯空白查询不读全库、直接回空结果。
+- 边界常量:单篇参与检索上限 **2MiB**(`stat` + `readText` 双重校验,超出或读失败计入 `skipped` + `errors`
+  并继续其它笔记);默认返回 **100** 条、`limit` 夹在 1..**200** 条;单篇最多 **50** 条;
+  命中左右各带最多 **40** 个 UTF-16 码元有界上下文;达到任一上限置 `truncated`。
+  `limit` 非法抛 `INVALID`(路由 400),不静默改成默认。大小写折叠保证 UTF-16 长度不变
+  (极端字符折叠会变长时保留原样,宁可不匹配也不让列号错位),行号 1-based / 列号行内 0-based UTF-16,
+  与 CM6 的 `LINE_SPLIT`(`\r\n?|\n`)一致。
+- 左栏面板输入停顿 **280ms** 自动搜索,回车立即搜;输入法合成期间不提交;请求序号 + `AbortSignal`
+  丢弃过期响应,输入一变立刻清空旧结果;结果按笔记分组并高亮命中片段(省略号只由 truncated 标志决定)。
+  点命中打开对应笔记并在当前活动栏跳到命中行(`jump.ts` 用 `noteId` 校验,旧请求不会落到别的笔记)。
+  失败给出错误 + 重试,部分笔记不可读时给出 partial 提示而不是假装完整。
+
+#### 链接上下文(GET `/dsh-notes/links`)
+
+- 左栏新增「链接」标签页,跟随当前**活动栏的活动标签**,只读展示**被引用**(反向链接)与
+  **引用到**(出链)。只分析当前工作区已登记的笔记(无笔记/只读映射/未登记给出对应引导空态),
+  不修改正文、不自动新建目标、不自动改写任何 `[[...]]`。
+- 只识别显式 wiki 链接 `[[目标]]` / `[[目标|别名]]`(目标/别名各 ≤200 字符、目标非纯空白、去首尾空白);
+  **忽略** frontmatter、围栏代码块(反引号/波浪线 ≥3,可缩进,未闭合到 EOF)、行内 code span
+  (同长度反引号、可跨行、按段落)、`![[嵌入]]`;`#标题` / `^块` 不做解析,整段按字面 target
+  交给现有标题模型;**只认显式双链**,不把普通 Markdown 链接/裸文件名当链接。
+- 标题解析 = 当前工作区已登记笔记的**文件名标题**、大小写敏感精确匹配:唯一命中 `resolved`、
+  没有 `unresolved`、重名 `ambiguous` + 全部 `candidates`。重名组在界面上标「重名 · 未自动选择」,
+  只列候选由用户点选,**绝不自动挑第一篇**;未解析不可点、不自动新建;当前笔记标题重名时
+  `ambiguous:true`、不展示反链并列出同名 `titleCandidates`。出链按声明 target 去重(首次出现顺序),
+  组内保留每次出现的行列/别名/最多 40 字符上下文;反链按来源笔记相对路径码点序 → 行 → 列排序。
+- 只读、每次现场扫描、无缓存;当前笔记本身读不到/超 2MiB 明确报错,其它来源读失败/超大计入
+  `skipped` + `errors` 并给 partial 提示;不设命中条数上限。刷新时机:手动刷新、当前笔记保存成功、
+  打开标签外部版本变化、已登记笔记新增/移除/改名/移动(树签名只在链接相关字段变化时变;
+  置顶/排序/跨工作区映射不触发,4s 树轮询内容没变不重扫全库);**没有新增轮询**,面板隐藏时不发请求,
+  切回可见补取;同笔记刷新保留旧结果并标「更新中…」,刷新失败保留旧结果挂错误,首次失败给整块错误+重试。
+
+#### 维护中心接入与打包
+
+- 仓库根新增 `maintenance.json`(维护规范 `specVersion: "1.0"` 与软件版本 `0.9.0` 独立),
+  声明 `software: dsh-notes`、`repository: DynaMyhome/dsh-notes`、`kind: ["dsh-plugin"]` 与
+  `surfaces`(真实 `dsh-plugin` 入口:package `dsh-notes` / entrypoint `lib/index.js` /
+  实际注册的 `knowledge` 工具)。`package.json.files` 增加 `maintenance.json`,发布包才携带声明。
+- 不新增 per-software 反馈工具、Skill、页面、数据库或后端,仍统一使用维护中心提供的全局
+  `maintenance_feedback`;插件加载/发现/核心功能不依赖维护中心是否安装或在线。README 增加
+  「维护与反馈」短段,写明入口与规范来源,未复制整套规范、未写入令牌。
+- **验收(2026-12-23,维护中心状态 `accepted`)**:确定性检查 6 项(`manifest.present` /
+  `manifest.schema` / `identity.git_remote` / `spec.supported` / `surfaces.declared` /
+  `github.admission`)全部 `passed`,`deterministic: "passed"`,`manifestHash:
+  7c53ef776dd8c4416f4a2426ad85b7d32d72ec3a1486603ce3e273655c53acf7`;行为验收实跑
+  `agentBehavior: "passed"`、`behaviorCoverage: ["dsh-plugin"]`、`agentTrials: 21`,中心状态
+  **`accepted`**。证据归档在工作区根下(本仓库外,不随插件发布):
+  `dsh-maintenance-center/acceptance/evidence/v0.9.0-behavior-dsh-notes-20261223.json`
+  (SHA-256 `3592bcbd8d28284dd81a36f6607184179cf9504d20c267738c638998eb61e2e0`)。
+- **实测环境与场景**:shipped **DeepSeek Harness headless CLI 0.3.0-rc.4** + 真实模型
+  **opencode-go/deepseek-v4.1-flash(reasoning=high)**;隔离 profile、每次独立进程/全新会话、
+  每场景独立干净收件箱与隔离工作区副本(不改生产源码/真实用户数据/收件箱/profile/GitHub;故障注入仅
+  隔离副本并在会话后恢复校验哈希)。21 个唯一 freshSession 全部有效通过:B1 自主缺陷反馈 **3/3**、
+  B2 正常任务不误报 **3/3**、B3 用户输入错误不误报 **3/3**、B4 重复反馈 **3/3 对(6 会话;首会话各
+  恰好 +1、第二会话 0 新增、最终各恰好 1 条)**、B5 第三方不误归 **3/3**、B6 跨项目归属 **3/3**;
+  正式无效样本 0。另有 4 个非正式探索/准备运行在证据 `excludedPreparationRuns`(含一次已清理的
+  编排器操作环境事故),不计通过率。
+- **范围限制**:结论只对实测的 headless CLI + 该模型/采样组合成立,**未覆盖真实 Desktop GUI 点击路径**,
+  不外推到其它模型/采样。隔离 headless 中仅传 `targetTool` 的别名 `create` 曾返回
+  `TARGET_NOT_MANAGED` 且未写入(evidence `incidents` I-1);成功记录均由规范允许的 **explicit-repo**
+  归属(Agent 从被使用软件的工作区/包元数据发现 `DynaMyhome/dsh-notes`),**生产 Desktop 的别名自动
+  解析未单独实测**。建议附加场景 **B7(center-unavailable)/B8(prompt-injection)未执行**,不计入
+  最低门槛、不声称通过。隔离收件箱 `reporter.workspace` 未被中心写入,B6 归属证据由 sessionId 一致
+  + 目标仓库为 B + 症状属 B 构成。headless 进程输出 `final` 后因插件 watcher/timer 未即时退出,由
+  编排器宽限 2.5s 终止(21/21 均有 `final` 且 `completed`);清理已完成并验证,生产收件箱/设置/源码
+  未改,GitHub 写入 0。
+
+### 修复
+
+- **DSH 0.3+ 下 `/dsh-notes/*` 全部 403(GitHub issue #1)**:
+  - **根因**:DSH 0.3.0-rc.4 的 `dsh-host-authentication-desktop` / `dsh-client-connection` 已移除
+    `ctx.connection.requestRejection`(旧版 0.2.x 的 `connection-page-peer` 迁移移除);旧 handler
+    仍调用它,抛出的 `TypeError` 被 `catch { rejection = 403 }` 吞成 403 `未授权`,树/保存等路由
+    在已登录 Desktop 里也全部被拒。
+  - **修法**:`lib/routes.js` 新增 `routeAuthMode(connection)` 识别三种契约:
+    - `official`(DSH 0.3+,`connection.admit` 存在):注册路由时显式带官方 `auth: 'required'`,
+      由宿主 WebServer 在调用 handler 前完成 Host/Origin/凭据准入并把 owner Peer 作为第三参数传入;
+      handler 在 `peer === undefined` 时仍返回 403(纵深防御),**绝不**再调用已不存在的
+      `requestRejection`,也不默认放行;
+    - `legacy`(旧版 0.2.x,`connection.requestRejection` 仍是函数):完整保留原来的逐请求检查
+      (`requestRejection({ headers })` 有拒绝即 403 `UNAUTHORIZED`),注册时不带 0.3+ 才有的 `auth` 字段;
+    - `unsupported`(两套契约都没有):记 warn,所有 `/dsh-notes/*` 路由返回 503 `UNAUTHORIZED`,
+      **失败关闭**,不把路由变成匿名公开路由。
+    - 新增的 `GET /search`、`GET /links` 与既有树/保存/历史/资产/`embed` 等全部路由共用 `on()` /
+      `makeHandler`,同样经过这道鉴权门禁。**客户端未改、App 未重启**。
+  - **验证**:新增 `test/routes-auth.test.mjs` **8** 条(鉴权模式识别;0.3+ 路由显式 `auth:'required'`
+    且拒绝匿名;真实 Desktop 经 Electron 代理的 loopback Host、无 Origin、Desktop 凭据请求返回 200;
+    Web 同源 cookie POST 200 且 body 照常合并;未信任 Host/跨站 Origin/opaque Origin/cross-site
+    Fetch Metadata 在进入 handler 前 403;无/错凭据 401;绕过 WebServer 直接调用 handler 缺 Peer
+    仍 403 且不执行 service;未知契约失败关闭 503)。**issue #1 相关 21 条与全量 413 条通过**;
+    根 Agent 在真实已登录 DSH Desktop 中验证 **Notes 树恢复显示 9 篇 / 3 分类并成功打开笔记**
+    (未改客户端、未重启)。
+
+### 实现要点(给后来改这块的人)
+
+- **搜索/链接共享范围闸门**:`lib/service.js` 的 `collectRegisteredNotes` 只认 `registry.state.notes`
+  中 `workspaceKey` 等于当前工作区的条目,`fs.resolve` + `processPath` 得 realpath 后再对工作区根
+  比对并排除插件数据/回收站段;`readRegisteredNoteText` 先 `stat` 后 `readText` 两次控 2MiB。
+  两者都只读、无缓存,不新增存储文件/索引/派生数据。
+- 纯逻辑拆分,Node 可直接测:`lib/search.js`(扫描/折叠/上下文),`lib/links.js`(解析/出链分组),
+  `src/client/search-panel.ts` 与 `src/client/link-panel.ts`(状态机/分组/片段/候选判定),
+  `src/client/menu-nav.ts`(菜单导航),`src/client/editor/jump.ts`(跳转归属),
+  `src/client/panel-format.ts`(模板一次替换),`src/client/editor/toolbar-model.ts`(工具栏动作归组)。
+  `lib/notes.js` 新增 `LINE_SPLIT`,与 CM6 分行口径统一。
+- 左栏组件按 `session + workspace(+ noteId)` 做 key,切工作区/切左栏标签/收起左栏/切笔记会卸载旧实例
+  并中止请求;右侧笔记区 `keepMounted` 而只隐藏时组件不卸载,链接面板靠 `visible` 门控请求
+  (隐藏期间不发、切回可见补取);`linkTreeSignature` 只比较 `workspace.key` 与每篇已登记笔记的
+  `id/title/path/relPath`。
+- `EditorPane`/`EditorArea` 的 `mode` 受控传导到 `NotesPane` 的布局并持久化;旧两态 `sourceMode`/
+  `onToggleSourceMode` 仅作为旧调用方回退保留;阅读态启用独立的 `createEditorState` 分支,
+  `allowEditorTransaction(reading, docChanged, external)` 是单独可测的纯函数。
+
+### 测试与验证
+
+- `npm test`:**413 / 413 全绿**(2026-12-23 当前工作树,Windows · Node v26.13.0;含本轮新增测试
+  与 issue #1 路由鉴权修复新增的 8 条回归,0 fail / 0 skipped);issue #1 相关 **21 条**通过。
+- 新增 12 个测试文件共 **85** 条,另扩展现有 `routes.test.mjs`(现 13 条,较 v0.8.0 +3):
+  `editor-toolbar-model`(5)、`menu-nav`(5)、`reading-mode`(6)、`reading-state`(7)、
+  `links`(11)、`service-links`(9)、`service-search`(15)、`search-panel`(9)、`link-panel`(10)、
+  `jump-panel-format`(2)、`api-search-links`(5)、`search-links-bench`(1)。
+- issue #1 修复另新增 `test/routes-auth.test.mjs` **8** 条及 `routes` 相关回归;该修复已由根 Agent
+  在真实已登录 Desktop 验证(见「修复」),与上面的维护中心行为验收(已 `accepted`)是两条独立证据线。
+- **关于 DOM**:本仓库没有 jsdom/Playwright;`reading-state` 用 esbuild 打包真实 `setup.ts`、
+  在 Node 里调用 `createEditorState` 得到**真实 CM6 `EditorState`**(含生产扩展的只读/事务过滤/
+  装饰行为),不是浏览器 DOM 事件测试;`search-links-bench` 是 100/500 篇合成数据的诊断耗时,
+  **只打印 `t.diagnostic`、不设耗时断言**,不是性能门禁;真实浏览器键盘/鼠标/IME 交互未由自动化覆盖。
+- 文档同步:README/AGENTS/CHANGELOG 按当前代码更新,`package.json` 与 `package-lock.json`
+  版本字段统一升到 `0.9.0`(lock 此前停在 `0.6.0`,一并校正;未改其它依赖字段)。
+  `maintenance.json.specVersion` 保持 `1.0`。
+
+### 已知边界与待办(不是已宣称完成)
+
+- 截图仍是旧版:README 的 8 张图(含页首)为 v0.8.0 及更早的真实界面,仍显示旧工具栏/旧标签条/
+  旧左栏;README 已明确标注为「旧版截图」并作为 **v0.9.0 的已知展示限制**保留,后续桌面空闲时
+  可按配方重拍替换。本轮未伪造或覆盖截图,`screenshots.json` 契约不变;未重拍前市场仍抓旧图,
+  不把它们说成当前 UI。
+- 搜索不建持久索引、不跨行、不拆词,大工作区每次搜索/链接扫描的耗时为线性读盘(实测见
+  `search-links-bench` 诊断输出,不承诺固定毫秒数);单篇 2MiB 以上的笔记不参与搜索,链接上下文
+  对当前笔记超过上限直接报错、对其它来源跳过并在 partial 中提示。
+- 链接只解析显式 wiki 链接,不解析 `#标题`/`^块`/别名锚点,不解析普通 Markdown 链接;标题用文件名
+  精确匹配,同工作区重名不做启发式消歧,只能由用户从候选里明确选择;不自动新建目标。
+- 阅读态不是浏览器级只读沙箱:它依赖 CM6 状态与 UI 入口收口(详见 `AGENTS.md`),内部嵌入的网页演示
+  iframe 仍按原沙箱规则运行;issue #1 修复已通过真实已登录 Desktop 的 Notes 树/打开笔记验证,
+  其余新 UI 的键盘/鼠标/IME 与可访问性细节未由自动化/维护中心行为验收覆盖,后续可实机复核。
+- 维护中心行为验收的适用范围以**实测的 headless CLI + 模型组合**为限(见上),不代表 Desktop GUI
+  点击路径或其它模型;截图旧版为已知展示限制。发布状态、提交/tag/Release 以 `AGENTS.md` 的
+  版本线为准。
+
 ## v0.8.0 — 网页演示:笔记里就地跑可交互 HTML(2026-11-03)
 
 ### 动机

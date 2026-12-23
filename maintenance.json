@@ -1,0 +1,16 @@
+{
+  "specVersion": "1.0",
+  "software": "dsh-notes",
+  "repository": "DynaMyhome/dsh-notes",
+  "kind": ["dsh-plugin"],
+  "summary": "DSH 笔记工作区插件：在右侧栏提供可收起的笔记树、Markdown 编辑器与笔记索引，并按工作区管理笔记的登记、归类与迁移。",
+  "surfaces": [
+    {
+      "type": "dsh-plugin",
+      "name": "dsh-notes",
+      "package": "dsh-notes",
+      "entrypoint": "lib/index.js",
+      "tools": ["knowledge"]
+    }
+  ]
+}

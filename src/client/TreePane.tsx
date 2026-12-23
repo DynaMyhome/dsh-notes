@@ -431,7 +431,7 @@ export function TreePane(props: TreePaneProps): React.ReactElement {
       {error !== null ? (
         <div className="dsh-notes-error">
           <span className="dsh-notes-error-text">{error}</span>
-          <button type="button" className="dsh-notes-error-close" title={t('status.dismiss')} onClick={props.onDismissError}>
+          <button type="button" className="dsh-notes-error-close" title={t('status.dismiss')} aria-label={t('status.dismiss')} onClick={props.onDismissError}>
             ×
           </button>
         </div>
@@ -494,9 +494,10 @@ export function TreePane(props: TreePaneProps): React.ReactElement {
           })
         }}
       >
-        {rows.length === 0 && !loading ? (
+        {/* 读取失败时只显示错误条(以前还会同时说「这个工作区还没有笔记」,把失败说成空态) */}
+        {rows.length === 0 && !loading && error === null ? (
           <div className="dsh-notes-empty">{t('tree.empty')}</div>
-        ) : (
+        ) : rows.length === 0 ? null : (
           rows.map((row) => {
             const active = drop?.key === row.key
             return (

@@ -123,30 +123,39 @@ class BlockMathWidget extends WidgetType {
     readonly tex: string,
     readonly from: number,
     readonly expandTitle: string = DEFAULT_WIDGET_STRINGS.chipExpand,
+    /** 阅读态:只展示公式,点击不再进入源码。 */
+    readonly readOnly: boolean = false,
   ) {
     super()
   }
 
   eq(other: BlockMathWidget): boolean {
-    return other.tex === this.tex && other.from === this.from && other.expandTitle === this.expandTitle
+    return (
+      other.tex === this.tex &&
+      other.from === this.from &&
+      other.expandTitle === this.expandTitle &&
+      other.readOnly === this.readOnly
+    )
   }
 
   toDOM(view: EditorView): HTMLElement {
     const box = document.createElement('div')
     box.className = 'dsh-cm-math-block'
-    box.title = this.expandTitle
+    if (!this.readOnly) box.title = this.expandTitle
     try {
       box.innerHTML = temml.renderToString(this.tex, { displayMode: true, throwOnError: false })
     } catch {
       box.textContent = this.tex
     }
     // 点公式 → 光标进入这一块 → 显示 `$$…$$` 源码(与其他块级对象一致)
-    box.addEventListener('mousedown', (event) => {
-      event.preventDefault()
-      event.stopPropagation()
-      view.dispatch({ selection: { anchor: Math.min(this.from, view.state.doc.length) } })
-      view.focus()
-    })
+    if (!this.readOnly) {
+      box.addEventListener('mousedown', (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        view.dispatch({ selection: { anchor: Math.min(this.from, view.state.doc.length) } })
+        view.focus()
+      })
+    }
     return box
   }
 
@@ -166,26 +175,35 @@ class FrontmatterWidget extends WidgetType {
   constructor(
     readonly summary: string,
     readonly strings: WidgetStrings = DEFAULT_WIDGET_STRINGS,
+    /** 阅读态:元数据 chip 只展示,不提供"点开源码"。 */
+    readonly readOnly: boolean = false,
   ) {
     super()
   }
 
   eq(other: FrontmatterWidget): boolean {
     // 文案也要比:换语言后必须重建 DOM,否则 chip 上留着旧语言(命令式 DOM 不会自己更新)
-    return other.summary === this.summary && other.strings.chipMeta === this.strings.chipMeta && other.strings.chipExpand === this.strings.chipExpand
+    return (
+      other.summary === this.summary &&
+      other.strings.chipMeta === this.strings.chipMeta &&
+      other.strings.chipExpand === this.strings.chipExpand &&
+      other.readOnly === this.readOnly
+    )
   }
 
   toDOM(view: EditorView): HTMLElement {
     const box = document.createElement('div')
     box.className = 'dsh-cm-meta-chip'
     box.textContent = this.strings.chipMeta
-    box.title = this.summary === '' ? this.strings.chipExpand : this.summary
-    box.addEventListener('mousedown', (event) => {
-      event.preventDefault()
-      event.stopPropagation()
-      view.dispatch({ selection: { anchor: 0 }, scrollIntoView: true })
-      view.focus()
-    })
+    if (!this.readOnly) {
+      box.title = this.summary === '' ? this.strings.chipExpand : this.summary
+      box.addEventListener('mousedown', (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        view.dispatch({ selection: { anchor: 0 }, scrollIntoView: true })
+        view.focus()
+      })
+    }
     return box
   }
 }
@@ -197,12 +215,18 @@ class TableWidget extends WidgetType {
     readonly from: number,
     /** 单元格里 `[[双链]]` 要上色,得知道哪些标题存在(与正文同一份)。 */
     readonly knownTitles: () => Set<string> = () => new Set(),
+    /** 阅读态:真表格只展示,不创建单元格输入框、不拦点击(原生选择/复制仍可用)。 */
+    readonly readOnly: boolean = false,
   ) {
     super()
   }
 
   eq(other: TableWidget): boolean {
-    return other.from === this.from && JSON.stringify(other.model) === JSON.stringify(this.model)
+    return (
+      other.from === this.from &&
+      JSON.stringify(other.model) === JSON.stringify(this.model) &&
+      other.readOnly === this.readOnly
+    )
   }
 
   /** 一格的内容:走决策层渲染**行内** markdown(公式/加粗/行内码/高亮/双链…)。 */
@@ -289,7 +313,7 @@ class TableWidget extends WidgetType {
       for (const cell of this.model.header) {
         const th = document.createElement('th')
         this.fillCell(th, cell.text)
-        th.addEventListener('mousedown', editCell(cell))
+        if (!this.readOnly) th.addEventListener('mousedown', editCell(cell))
         tr.appendChild(th)
       }
       head.appendChild(tr)
@@ -301,7 +325,7 @@ class TableWidget extends WidgetType {
       for (const cell of row) {
         const td = document.createElement('td')
         this.fillCell(td, cell.text)
-        td.addEventListener('mousedown', editCell(cell))
+        if (!this.readOnly) td.addEventListener('mousedown', editCell(cell))
         tr.appendChild(td)
       }
       body.appendChild(tr)
@@ -344,6 +368,11 @@ export function buildTableDecorations(
    * 单测/没有会话的装配可以不给。
    */
   embed?: EmbedContext,
+  /**
+   * 阅读态:所有块级 widget 都**常驻渲染**(不再按选区让位给源码),并关闭各自的
+   * 写操作(点开源码 / 单元格编辑 / 改语言);复制代码卡、embed 刷新等只读交互保留。
+   */
+  readOnly: boolean = false,
 ): DecorationSet {
   // 源码模式:不加任何块级装饰(按**这个编辑器**的模式,不再读全局单例 —— 两栏分屏时
   // 左边预览、右边源码是常态)
@@ -352,7 +381,7 @@ export function buildTableDecorations(
   // frontmatter(文档开头)→ 预览时收成一行「⋯ 元数据」chip。
   // 它是**整行替换**,必须由 StateField 提供(插件层不允许替换换行)。
   const metaEnd = frontmatterEndOf(state)
-  if (metaEnd !== null && !selectionTouches(state, 0, metaEnd)) {
+  if (metaEnd !== null && (readOnly || !selectionTouches(state, 0, metaEnd))) {
     const body = state.doc.sliceString(0, metaEnd)
     const summary = body
       .replace(/^---\r?\n?/, '')
@@ -360,7 +389,7 @@ export function buildTableDecorations(
       .map((line) => line.trim())
       .filter((line) => line !== '' && line !== '---')
       .join(' · ')
-    ranges.push(Decoration.replace({ widget: new FrontmatterWidget(summary, strings), block: true }).range(0, metaEnd))
+    ranges.push(Decoration.replace({ widget: new FrontmatterWidget(summary, strings, readOnly), block: true }).range(0, metaEnd))
   }
   const tree = ensureSyntaxTree(state, state.doc.length, 60)
   if (tree === null) return RangeSet.of(ranges, true)
@@ -377,9 +406,9 @@ export function buildTableDecorations(
         const toLineEnd = state.doc.sliceString(node.to, last.to).trim() === ''
         const tex = state.doc.sliceString(node.from + 2, node.to - 2).trim()
         if (fromLineStart && toLineEnd && tex !== '') {
-          if (!selectionTouches(state, first.from, last.to)) {
+          if (readOnly || !selectionTouches(state, first.from, last.to)) {
             ranges.push(
-              Decoration.replace({ widget: new BlockMathWidget(tex, first.from, strings.chipExpand), block: true }).range(first.from, last.to),
+              Decoration.replace({ widget: new BlockMathWidget(tex, first.from, strings.chipExpand, readOnly), block: true }).range(first.from, last.to),
             )
           }
           return false // 子节点不再处理
@@ -393,7 +422,7 @@ export function buildTableDecorations(
         const source = state.doc.sliceString(range.from, range.to)
         const model = parseTable(source, range.from)
         if (model.header.length === 0) return
-        ranges.push(Decoration.replace({ widget: new TableWidget(model, range.from, getKnownTitles), block: true }).range(range.from, range.to))
+        ranges.push(Decoration.replace({ widget: new TableWidget(model, range.from, getKnownTitles, readOnly), block: true }).range(range.from, range.to))
         // 跳过该节点的子节点(表格内部不需要行内装饰)。注意:解析器的 Table 节点包含紧跟
         // 表格的那一行,所以那一行也拿不到行内装饰 —— 这是**已知未修**的问题,靶子见
         // test/markdown-render.test.mjs 的 skip 用例。此前我改成"不 return + 记录范围"，
@@ -412,7 +441,7 @@ export function buildTableDecorations(
         const last = state.doc.lineAt(Math.max(node.from, node.to - 1))
         const wholeLines = first.from === node.from && last.to === node.to
         if (embed !== undefined && wholeLines && isEmbedFence(source)) {
-          if (selectionTouches(state, first.from, last.to)) return
+          if (!readOnly && selectionTouches(state, first.from, last.to)) return
           const plan = planEmbed(source, embed.documentPath)
           if (plan.ok) {
             const explicit = plan.height
@@ -424,16 +453,16 @@ export function buildTableDecorations(
               explicit,
               path: plan.absolutePath,
             }
-            ranges.push(Decoration.replace({ widget: new EmbedWidget(view, strings), block: true }).range(node.from, node.to))
+            ranges.push(Decoration.replace({ widget: new EmbedWidget(view, strings, readOnly), block: true }).range(node.from, node.to))
           } else {
             ranges.push(
-              Decoration.replace({ widget: new EmbedErrorWidget(plan.problem, strings), block: true }).range(node.from, node.to),
+              Decoration.replace({ widget: new EmbedErrorWidget(plan.problem, strings, readOnly), block: true }).range(node.from, node.to),
             )
           }
           return
         }
-        if (selectionTouches(state, node.from, node.to)) return
-        ranges.push(Decoration.replace({ widget: new CodeCardWidget(source, node.from, strings), block: true }).range(node.from, node.to))
+        if (!readOnly && selectionTouches(state, node.from, node.to)) return
+        ranges.push(Decoration.replace({ widget: new CodeCardWidget(source, node.from, strings, readOnly), block: true }).range(node.from, node.to))
       }
     },
   })
@@ -515,6 +544,8 @@ class CodeCardWidget extends WidgetType {
     readonly source: string,
     readonly from: number,
     readonly strings: WidgetStrings = DEFAULT_WIDGET_STRINGS,
+    /** 阅读态:保留复制与文本选择,去掉"点正文回源码"和"点语言名改源码"。 */
+    readonly readOnly: boolean = false,
   ) {
     super()
   }
@@ -534,7 +565,8 @@ class CodeCardWidget extends WidgetType {
       other.source === this.source &&
       other.from === this.from &&
       other.strings.codeCopy === this.strings.codeCopy &&
-      other.strings.codeLang === this.strings.codeLang
+      other.strings.codeLang === this.strings.codeLang &&
+      other.readOnly === this.readOnly
     )
   }
 
@@ -556,7 +588,7 @@ class CodeCardWidget extends WidgetType {
     const label = document.createElement('span')
     label.className = 'dsh-cm-code-lang-label'
     label.textContent = language === '' ? 'text' : language
-    label.title = this.strings.codeLang
+    if (!this.readOnly) label.title = this.strings.codeLang
     const copy = document.createElement('button')
     copy.type = 'button'
     copy.className = 'dsh-cm-code-copy'
@@ -570,37 +602,39 @@ class CodeCardWidget extends WidgetType {
         copy.textContent = this.strings.codeCopy
       }, 1200)
     })
-    // 语言名就地改(写回围栏首行)
-    label.addEventListener('mousedown', (event) => {
-      event.preventDefault()
-      event.stopPropagation()
-      const box = document.createElement('input')
-      box.className = 'dsh-cm-code-lang-input'
-      box.value = language
-      const commitLang = (save: boolean): void => {
-        const next = box.value.trim()
-        if (save && next !== language) {
-          view.dispatch({ changes: { from: this.from, to: this.from + first.length, insert: fence + next } })
-        } else {
-          bar.replaceChild(label, box)
+    // 语言名就地改(写回围栏首行)—— 只在可编辑态提供
+    if (!this.readOnly) {
+      label.addEventListener('mousedown', (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        const box = document.createElement('input')
+        box.className = 'dsh-cm-code-lang-input'
+        box.value = language
+        const commitLang = (save: boolean): void => {
+          const next = box.value.trim()
+          if (save && next !== language) {
+            view.dispatch({ changes: { from: this.from, to: this.from + first.length, insert: fence + next } })
+          } else {
+            bar.replaceChild(label, box)
+          }
+          view.focus()
         }
-        view.focus()
-      }
-      box.addEventListener('keydown', (keyEvent) => {
-        keyEvent.stopPropagation()
-        if (keyEvent.key === 'Enter') {
-          keyEvent.preventDefault()
-          commitLang(true)
-        } else if (keyEvent.key === 'Escape') {
-          keyEvent.preventDefault()
-          commitLang(false)
-        }
+        box.addEventListener('keydown', (keyEvent) => {
+          keyEvent.stopPropagation()
+          if (keyEvent.key === 'Enter') {
+            keyEvent.preventDefault()
+            commitLang(true)
+          } else if (keyEvent.key === 'Escape') {
+            keyEvent.preventDefault()
+            commitLang(false)
+          }
+        })
+        box.addEventListener('blur', () => commitLang(true))
+        bar.replaceChild(box, label)
+        box.focus()
+        box.setSelectionRange(box.value.length, box.value.length)
       })
-      box.addEventListener('blur', () => commitLang(true))
-      bar.replaceChild(box, label)
-      box.focus()
-      box.setSelectionRange(box.value.length, box.value.length)
-    })
+    }
     bar.append(label, copy)
 
     const body = document.createElement('div')
@@ -613,12 +647,15 @@ class CodeCardWidget extends WidgetType {
     body.appendChild(pre)
 
     // 点正文 → 光标进入这一块(围栏内),卡片随即收起、显示源码,由编辑器本体编辑
-    body.addEventListener('mousedown', (event) => {
-      event.preventDefault()
-      const anchor = Math.min(this.from + 3, view.state.doc.length)
-      view.dispatch({ selection: { anchor } })
-      view.focus()
-    })
+    // 阅读态不收起:保留原生文本选择/复制,也没有选区派发。
+    if (!this.readOnly) {
+      body.addEventListener('mousedown', (event) => {
+        event.preventDefault()
+        const anchor = Math.min(this.from + 3, view.state.doc.length)
+        view.dispatch({ selection: { anchor } })
+        view.focus()
+      })
+    }
 
     card.append(bar, body)
     root.appendChild(card)
@@ -693,6 +730,8 @@ class EmbedWidget extends WidgetType {
   constructor(
     readonly view: EmbedView,
     readonly strings: WidgetStrings = DEFAULT_WIDGET_STRINGS,
+    /** 阅读态:去掉「源码」按钮(不进入围栏源码),刷新/新标签/拖高照旧(只动 iframe/高度)。 */
+    readonly readOnly: boolean = false,
   ) {
     super()
   }
@@ -707,7 +746,8 @@ class EmbedWidget extends WidgetType {
       other.view.title === this.view.title &&
       other.view.explicit === this.view.explicit &&
       other.view.path === this.view.path &&
-      sameEmbedStrings(other.strings, this.strings)
+      sameEmbedStrings(other.strings, this.strings) &&
+      other.readOnly === this.readOnly
     )
   }
 
@@ -771,8 +811,10 @@ class EmbedWidget extends WidgetType {
     label.textContent = this.view.title
     const actions = document.createElement('span')
     actions.className = 'dsh-cm-embed-actions'
+    if (!this.readOnly) {
+      actions.append(this.button(this.strings.embedSource, this.strings.chipExpand, () => revealBlockSource(view, root)))
+    }
     actions.append(
-      this.button(this.strings.embedSource, this.strings.chipExpand, () => revealBlockSource(view, root)),
       this.button(this.strings.embedReload, this.strings.embedReload, () => {
         frame.src = withReloadNonce(this.view.src)
       }),
@@ -821,24 +863,32 @@ class EmbedErrorWidget extends WidgetType {
   constructor(
     readonly problem: EmbedProblem,
     readonly strings: WidgetStrings = DEFAULT_WIDGET_STRINGS,
+    /** 阅读态:占位卡只展示问题,点击不进入围栏源码。 */
+    readonly readOnly: boolean = false,
   ) {
     super()
   }
 
   eq(other: EmbedErrorWidget): boolean {
-    return other.problem === this.problem && other.strings.embedBadConfig === this.strings.embedBadConfig
+    return (
+      other.problem === this.problem &&
+      other.strings.embedBadConfig === this.strings.embedBadConfig &&
+      other.readOnly === this.readOnly
+    )
   }
 
   toDOM(view: EditorView): HTMLElement {
     const box = document.createElement('div')
     box.className = 'dsh-cm-embed-error'
-    box.title = this.strings.chipExpand
+    if (!this.readOnly) box.title = this.strings.chipExpand
     box.textContent = embedProblemText(this.problem, this.strings)
-    box.addEventListener('mousedown', (event) => {
-      event.preventDefault()
-      event.stopPropagation()
-      revealBlockSource(view, box)
-    })
+    if (!this.readOnly) {
+      box.addEventListener('mousedown', (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        revealBlockSource(view, box)
+      })
+    }
     return box
   }
 
@@ -865,9 +915,10 @@ function safeTableDecorations(
   strings: WidgetStrings,
   getKnownTitles: () => Set<string>,
   embed?: EmbedContext,
+  readOnly: boolean = false,
 ): DecorationSet {
   try {
-    return buildTableDecorations(state, sourceMode, strings, getKnownTitles, embed)
+    return buildTableDecorations(state, sourceMode, strings, getKnownTitles, embed, readOnly)
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('[dsh-notes] 块级装饰构建失败(本次跳过):', error)
@@ -887,14 +938,16 @@ export function tableBlocks(
   getKnownTitles: () => Set<string> = () => new Set(),
   /** 网页演示的宿主上下文(省略 = 不处理 `embed` 围栏)。 */
   embed?: EmbedContext,
+  /** 阅读态(按**这个编辑器**传;切模式会重建编辑器)。 */
+  readOnly: boolean = false,
 ): Extension {
   return StateField.define<DecorationSet>({
-    create: (state) => safeTableDecorations(state, sourceMode, strings, getKnownTitles, embed),
+    create: (state) => safeTableDecorations(state, sourceMode, strings, getKnownTitles, embed, readOnly),
     // sourceMode 必须一并转发:早先这里漏了,于是任何一次改动都会按**模块级**默认值重建,
     // 两栏分屏时"源码栏被预览装饰覆盖"就是这么来的。
     update: (value, transaction) =>
       transaction.docChanged || transaction.selection !== undefined
-        ? safeTableDecorations(transaction.state, sourceMode, strings, getKnownTitles, embed)
+        ? safeTableDecorations(transaction.state, sourceMode, strings, getKnownTitles, embed, readOnly)
         : value,
     provide: (field) => EditorView.decorations.from(field),
   })

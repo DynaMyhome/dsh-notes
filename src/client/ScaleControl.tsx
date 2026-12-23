@@ -37,6 +37,7 @@ export function ScaleControl(props: ScaleControlProps): React.ReactElement {
   const t = props.t
   const [open, setOpen] = useState(false)
   const wrapRef = useRef<HTMLSpanElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
 
   // 点外面 / Esc 关闭。
   // 用 `click` 而不是 `mousedown`:本项目在右键菜单上踩过 —— 用 mousedown 收起浮层时,
@@ -49,7 +50,10 @@ export function ScaleControl(props: ScaleControlProps): React.ReactElement {
       setOpen(false)
     }
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setOpen(false)
+      if (event.key !== 'Escape') return
+      setOpen(false)
+      // Esc 关闭浮层后把焦点还给 Aa(以前焦点悬空,键盘用户得从头 Tab)
+      triggerRef.current?.focus()
     }
     document.addEventListener('click', onDocClick)
     document.addEventListener('keydown', onKey)
@@ -64,11 +68,13 @@ export function ScaleControl(props: ScaleControlProps): React.ReactElement {
   return (
     <span className="dsh-notes-scale-wrap" ref={wrapRef}>
       <button
+        ref={triggerRef}
         type="button"
         className="dsh-notes-btn dsh-notes-scale-btn"
         title={t('scale.open')}
         aria-label={t('scale.open')}
         aria-expanded={open}
+        aria-haspopup="dialog"
         onClick={() => setOpen((value) => !value)}
       >
         Aa

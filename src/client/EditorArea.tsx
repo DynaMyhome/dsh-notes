@@ -24,6 +24,8 @@ import {
   type NoteTab,
   type PaneState,
 } from './editor/tabs'
+import type { EditorMode } from './editor/mode'
+import type { JumpRequest } from './editor/jump'
 
 /** props。 */
 export interface EditorAreaProps {
@@ -40,7 +42,14 @@ export interface EditorAreaProps {
   onLayout: (next: LayoutState) => void
   onOutline: (items: OutlineItem[]) => void
   onCursorLine: (line: number) => void
-  jumpTo: { line: number; nonce: number } | null
+  /**
+   * 跳到目标笔记的某一行(大纲 / 搜索命中 / 链接跳转共用)。
+   *
+   * 只交给「目标笔记 + 当前活动栏的活动标签」对应的编辑器;其它编辑器收到 `null`。
+   */
+  jumpTo: JumpRequest | null
+  /** 跳转已实际执行(外壳据此清掉待处理请求)。 */
+  onJumpDone?: (nonce: number) => void
   outlineMove: { fromLine: number; toLine: number; mode: 'before' | 'after'; nonce: number } | null
   /**
    * 「重量一次尺寸」的信号(外壳在**切回可见**或**改了字号**时 +1)。
@@ -71,9 +80,10 @@ export interface EditorAreaProps {
    * @param index - 目标位置。
    */
   onDropPayload: (data: DataTransfer, pane: 'p1' | 'p2', index: number) => void
-  /** 每栏的源码/预览模式(分屏时各管各的)。 */
-  sourceModeByPane: Record<'p1' | 'p2', boolean>
-  onToggleSourceMode: (id: 'p1' | 'p2') => void
+  /** 请求把某一栏切到阅读/预览/源码(逐栏独立;由外壳写进布局并持久化)。 */
+  onPaneMode: (id: 'p1' | 'p2', mode: EditorMode) => void
+  /** 某篇笔记保存成功后通知外壳(链接面板刷新当前笔记上下文)。 */
+  onSaved?: (noteId: string) => void
   /**
    * 各标签的**磁盘版本号**(外壳每 1.5s 探一次;见 `NotesPane.probeExternal`)。
    *
@@ -214,7 +224,12 @@ export function EditorArea(props: EditorAreaProps): React.ReactElement {
         pane={pane}
         active={pane.id === activePane}
         split={layout.panes.length > 1}
-        onActivate={(key) => props.onLayout(activateTab(layout, key))}
+        onActivate={(key) => {
+          // 键盘激活标签(Enter/Space)不会触发 mousedown 的 onFocusPane,这里补上,
+          // 让活动栏与「当前活动笔记」(链接面板跟随)保持一致。
+          props.onFocusPane(pane.id)
+          props.onLayout(activateTab(layout, key))
+        }}
         onClose={(key) => props.onLayout(closeTab(layout, key))}
         onCloseOthers={(key) =>
           props.onLayout({
@@ -259,9 +274,16 @@ export function EditorArea(props: EditorAreaProps): React.ReactElement {
                 onBack={props.onBack}
                 getKnownTitles={props.getKnownTitles}
                 outlineMove={props.outlineMove}
-                jumpTo={props.jumpTo}
-                sourceMode={props.sourceModeByPane[pane.id] === true}
-                onToggleSourceMode={() => props.onToggleSourceMode(pane.id)}
+                // 只把跳转交给目标笔记 + 当前活动栏的活动标签(避免隐藏标签/别的栏误跳)
+                jumpTo={
+                  props.jumpTo !== null && props.jumpTo.noteId === tab.noteId && tab.key === activeKey
+                    ? props.jumpTo
+                    : null
+                }
+                onJumpDone={props.onJumpDone}
+                mode={pane.mode}
+                onModeChange={(next) => props.onPaneMode(pane.id, next)}
+                onSaved={props.onSaved}
                 // 外部改动同步:版本号由外壳探(一次问完两栏所有标签),这里按标签下发;
                 // 只有**本栏活动标签**处理(隐藏标签等切回来时再对一次,不抢焦点)。
                 externalVersion={props.externalVersions[tab.path]}

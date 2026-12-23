@@ -116,6 +116,96 @@ export interface FileScan {
   timing?: { walkMs: number; readMs: number }
 }
 
+/**
+ * 一篇笔记的稳定引用(服务端只返回工作区相对路径 `relPath`;`path` 是绝对路径,
+ * **界面不展示它**,只用于沿用现有的 `openNote` / 编辑器读盘)。
+ */
+export interface NoteRef {
+  noteId: string
+  title: string
+  path: string
+  relPath: string
+}
+
+/** 检索/链接扫描里一篇笔记读取失败的摘要(不展示绝对 path)。 */
+export interface NoteScanError {
+  noteId: string
+  path: string
+  code: string
+}
+
+/** 跨笔记全文检索的一处命中(坐标口径与编辑器一致:行 1-based、列 0-based UTF-16)。 */
+export interface SearchMatch extends NoteRef {
+  line: number
+  column: number
+  start: number
+  end: number
+  /** 原文片段(不带省略号);是否补 `…` 看 `prefixTruncated` / `suffixTruncated`。 */
+  prefix: string
+  match: string
+  suffix: string
+  prefixTruncated: boolean
+  suffixTruncated: boolean
+}
+
+/** `GET /dsh-notes/search` 的 value。 */
+export interface SearchResult {
+  query: string
+  scanned: number
+  skipped: number
+  truncated: boolean
+  limit: number
+  matches: SearchMatch[]
+  errors: NoteScanError[]
+}
+
+/** 一处显式 wiki 链接(`[[target]]` / `[[target|alias]]`)的出现位置与上下文。 */
+export interface LinkOccurrence {
+  line: number
+  column: number
+  start: number
+  end: number
+  target: string
+  alias: string
+  raw: string
+  prefix: string
+  suffix: string
+  prefixTruncated: boolean
+  suffixTruncated: boolean
+}
+
+/** 反向链接:来源笔记身份 + 出现位置。 */
+export interface Backlink extends NoteRef, LinkOccurrence {}
+
+/** 出链解析状态。`ambiguous` 时**绝不**自动选一个候选。 */
+export type OutgoingStatus = 'resolved' | 'unresolved' | 'ambiguous'
+
+/** 按声明的 `target` 去重后的出链组。 */
+export interface OutgoingGroup {
+  target: string
+  status: OutgoingStatus
+  resolved: boolean
+  noteId: string | null
+  title: string | null
+  path: string | null
+  relPath: string | null
+  candidates: NoteRef[]
+  count: number
+  occurrences: LinkOccurrence[]
+}
+
+/** `GET /dsh-notes/links` 的 value。 */
+export interface LinkContextResult {
+  note: NoteRef
+  scanned: number
+  skipped: number
+  ambiguous: boolean
+  titleCandidates: NoteRef[]
+  backlinks: Backlink[]
+  outgoing: OutgoingGroup[]
+  errors: NoteScanError[]
+}
+
 /** 路由错误(带 Host 的 code 与冲突时的当前版本/内容)。 */
 export class RouteError extends Error {
   code: string
@@ -239,6 +329,57 @@ export async function fetchFiles(
   if (options.limit !== undefined) query.set('limit', String(options.limit))
   const response = await fetch(`${PREFIX}/files?${query.toString()}`, { credentials: 'same-origin' })
   return (await unwrap(response)) as FileScan
+}
+
+/**
+ * 跨笔记全文检索(只读 GET;字面、大小写不敏感、逐行)。
+ *
+ * 只扫 Host 当前工作区**已登记**的笔记;查询原样交给后端(别在这儿 `toLowerCase`/
+ * 正则转义/拆词)。调用方负责用请求序号 + `AbortSignal` 丢弃过期响应。
+ * @param sessionId - 会话 id(决定会话自己的工作区)。
+ * @param query - 用户输入的字面查询。
+ * @param options - `limit`(后端默认 100、硬顶 200);`signal` 取消;`workspaceKey`
+ *   显式指定工作区(`undefined` = 沿用模块级活跃工作区;`null` = 会话自己的工作区)。
+ * @returns 检索结果 value。
+ */
+export async function searchNotes(
+  sessionId: string,
+  query: string,
+  options: { limit?: number; signal?: AbortSignal; workspaceKey?: string | null } = {},
+): Promise<SearchResult> {
+  const params = new URLSearchParams({ sessionId, query })
+  const workspaceKey = options.workspaceKey === undefined ? activeWorkspaceKey : options.workspaceKey
+  if (workspaceKey !== null) params.set('workspaceKey', workspaceKey)
+  if (options.limit !== undefined) params.set('limit', String(options.limit))
+  const response = await fetch(`${PREFIX}/search?${params.toString()}`, {
+    method: 'GET',
+    credentials: 'same-origin',
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+  })
+  return (await unwrap(response)) as SearchResult
+}
+
+/**
+ * 读当前笔记的链接上下文(反向链接 + 出链;只读 GET,后端无缓存)。
+ * @param sessionId - 会话 id。
+ * @param noteId - 当前工作区已登记笔记的 id。
+ * @param options - `signal` 取消;`workspaceKey`(`undefined` = 模块级活跃工作区)。
+ * @returns 链接上下文 value。
+ */
+export async function linkContext(
+  sessionId: string,
+  noteId: string,
+  options: { signal?: AbortSignal; workspaceKey?: string | null } = {},
+): Promise<LinkContextResult> {
+  const params = new URLSearchParams({ sessionId, noteId })
+  const workspaceKey = options.workspaceKey === undefined ? activeWorkspaceKey : options.workspaceKey
+  if (workspaceKey !== null) params.set('workspaceKey', workspaceKey)
+  const response = await fetch(`${PREFIX}/links?${params.toString()}`, {
+    method: 'GET',
+    credentials: 'same-origin',
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+  })
+  return (await unwrap(response)) as LinkContextResult
 }
 
 /** 批量纳入(逐条等同 register;已纳入的幂等跳过)。 */

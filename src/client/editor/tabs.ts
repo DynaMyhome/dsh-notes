@@ -8,6 +8,14 @@
  * 组件只管渲染和事件。
  */
 
+import {
+  DEFAULT_EDITOR_MODE,
+  isEditorMode,
+  modeFromSourceMode,
+  normalizeEditorMode,
+  type EditorMode,
+} from './mode.ts'
+
 /** 一个打开的标签(指向某个工作区里的一篇笔记;`ref` = 跨工作区映射的只读条目)。 */
 export interface NoteTab {
   /** 稳定 key:`<workspaceKey>:<noteId>`(同一篇笔记在两栏里也只算一个标签实例)。 */
@@ -27,6 +35,13 @@ export interface PaneState {
   id: 'p1' | 'p2'
   tabs: NoteTab[]
   active: string | null
+  /**
+   * 这一栏的编辑器模式:**逐栏独立**,跟着布局一起持久化(localStorage 的同一份值)。
+   *
+   * 老布局里没有这个字段(或只有旧的 `sourceMode` 布尔值)→ `loadLayout` 归一成
+   * `preview` / `source`,绝不因缺字段丢标签或让旧数据打不开。新建栏默认 `preview`。
+   */
+  mode: EditorMode
 }
 
 /** 整个编辑区状态。 */
@@ -41,7 +56,35 @@ export const MAX_TABS_PER_PANE = 8
 
 /** 空布局:一栏、空标签。 */
 export function emptyLayout(): LayoutState {
-  return { panes: [{ id: 'p1', tabs: [], active: null }], activePane: 'p1' }
+  return { panes: [{ id: 'p1', tabs: [], active: null, mode: DEFAULT_EDITOR_MODE }], activePane: 'p1' }
+}
+
+/**
+ * 读一栏的模式(纯函数;运行时内存里的布局应已归一,这里再兜一次坏值)。
+ * @param pane - 某一栏(可能不存在)。
+ * @returns 合法三态。
+ */
+export function paneMode(pane: PaneState | undefined): EditorMode {
+  return normalizeEditorMode(pane?.mode)
+}
+
+/**
+ * 设置某一栏的模式(三态;逐栏独立,只改目标栏,标签/活动项/其它栏原样保留)。
+ *
+ * 返回同一引用表示"不需要改"(没有这一栏 / 模式没变)→ 调用方不必写盘/重渲染。
+ * @param layout - 当前布局。
+ * @param id - 目标栏。
+ * @param mode - 新三态(非法值按 `normalizeEditorMode` 归一)。
+ * @returns 新布局或原布局引用。
+ */
+export function setPaneMode(layout: LayoutState, id: 'p1' | 'p2', mode: EditorMode): LayoutState {
+  const normalized = normalizeEditorMode(mode)
+  const target = paneOf(layout, id)
+  if (target === undefined || normalizeEditorMode(target.mode) === normalized) return layout
+  const next = cloneLayout(layout)
+  const updated = paneOf(next, id)
+  if (updated !== undefined) updated.mode = normalized
+  return next
 }
 
 /** 由笔记生成标签 key(同一篇笔记在同一栏里只会有一个标签)。 */
@@ -164,7 +207,7 @@ export function closeOtherTabs(layout: LayoutState, key: string): LayoutState {
 export function ensureSecondPane(layout: LayoutState): PaneState {
   const existing = paneOf(layout, 'p2')
   if (existing !== undefined) return existing
-  const created: PaneState = { id: 'p2', tabs: [], active: null }
+  const created: PaneState = { id: 'p2', tabs: [], active: null, mode: DEFAULT_EDITOR_MODE }
   layout.panes = [...layout.panes, created]
   return created
 }
@@ -378,6 +421,9 @@ export function loadLayout(workspaceKey: string): LayoutState {
         id,
         tabs: tabs.slice(0, MAX_TABS_PER_PANE),
         active: tabs.some((tab) => tab.key === pane.active) ? pane.active : (tabs[0]?.key ?? null),
+        // 新字段:优先 `mode`;旧数据只有 `sourceMode`(栏上或旧的顶层)时映射成两态;
+        // 都没有 → 默认预览(原行为)。绝不因为不认识字段而丢掉整份布局。
+        mode: storedPaneMode(pane, parsed as LayoutState & { sourceMode?: unknown }),
       })
     }
     if (panes.length === 0) return emptyLayout()
@@ -388,6 +434,21 @@ export function loadLayout(workspaceKey: string): LayoutState {
   } catch {
     return emptyLayout()
   }
+}
+
+/**
+ * 从旧 localStorage 值里读一栏的模式。
+ *
+ * 兼容顺序:合法 `mode` → 栏上的旧 `sourceMode` → 顶层旧 `sourceMode` → `preview`。
+ * @param pane - 解析出来的栏对象(旧/新形状)。
+ * @param root - 解析出来的整份布局(可能带旧的顶层 `sourceMode`)。
+ * @returns 三态。
+ */
+function storedPaneMode(pane: Partial<PaneState> & { sourceMode?: unknown }, root: { sourceMode?: unknown }): EditorMode {
+  if (isEditorMode(pane.mode)) return pane.mode
+  if (typeof pane.sourceMode === 'boolean') return modeFromSourceMode(pane.sourceMode)
+  if (typeof root.sourceMode === 'boolean') return modeFromSourceMode(root.sourceMode)
+  return DEFAULT_EDITOR_MODE
 }
 
 /** 写布局(存不了就算了:隐私模式等)。 */

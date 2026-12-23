@@ -8,6 +8,7 @@
 import React from 'react'
 
 import type { PaneState } from './editor/tabs'
+import { IconSearch } from './icons'
 
 /** props。 */
 export interface TabStripProps {
@@ -46,7 +47,6 @@ export function TabStrip(props: TabStripProps): React.ReactElement {
   return (
     <div
       className={`dsh-notes-tabstrip${props.active ? ' dsh-notes-tabstrip-on' : ''}`}
-      role="tablist"
       // 拖到这一栏 = 把标签移到这栏(HTML5 DnD;拖的是标签元素自己)
       onDragOver={(event) => {
         // 无条件 preventDefault:部分时机下 types 读不到,只在命中时才允许会表现为"拖不动"
@@ -64,76 +64,104 @@ export function TabStrip(props: TabStripProps): React.ReactElement {
         props.onDropHint(null)
       }}
     >
-      {pane.tabs.map((tab, order) => (
-        <React.Fragment key={tab.key}>
-          {props.dropIndex === order ? <span className="dsh-notes-tab-drop" /> : null}
-        <div
-          role="tab"
-          aria-selected={tab.key === pane.active}
-          className={`dsh-notes-tab${tab.key === pane.active ? ' dsh-notes-tab-on' : ''}`}
-          title={tab.path}
-          draggable
-          onDragStart={(event) => {
-            event.dataTransfer.setData('text/x-dsh-note-tab', tab.key)
-            event.dataTransfer.effectAllowed = 'move'
-          }}
-          onDragOver={(event) => {
-            // 落在 tab 的左半/右半 → 插到它前面/后面(Obsidian 的落点规则)
-            event.preventDefault()
-            event.stopPropagation()
-            const rect = event.currentTarget.getBoundingClientRect()
-            const after = event.clientX > rect.left + rect.width / 2
-            props.onDropHint({ pane: pane.id, index: order + (after ? 1 : 0) })
-          }}
-          onClick={() => props.onActivate(tab.key)}
-          onAuxClick={(event) => {
-            if (event.button === 1) {
-              event.preventDefault()
-              props.onClose(tab.key)
-            }
-          }}
-          onContextMenu={(event) => {
-            event.preventDefault()
-            props.onCloseOthers(tab.key)
-          }}
-        >
-          {tab.ref === true ? <span className="dsh-notes-tab-badge">↗</span> : null}
-          <span className="dsh-notes-tab-name">{tab.title}</span>
-          <button
-            type="button"
-            className="dsh-notes-tab-close"
-            title={t('tabs.close')}
-            aria-label={t('tabs.close')}
-            onClick={(event) => {
-              event.stopPropagation()
-              props.onClose(tab.key)
-            }}
-          >
-            ×
-          </button>
-        </div>
-        </React.Fragment>
-      ))}
-      {props.dropIndex === pane.tabs.length && pane.tabs.length > 0 ? <span className="dsh-notes-tab-drop" /> : null}
-      <span className="dsh-notes-spacer" />
-      <button type="button" className="dsh-notes-btn" title={t('tabs.quickOpen')} onClick={props.onQuickOpen}>
-        ＋
-      </button>
-      {pane.active !== null ? (
+      {/* 标签单独横向滚动;打开/分屏/合并固定在右侧,标签再多也不会把「打开」挤出视野 */}
+      <div className="dsh-notes-tabstrip-tabs" role="tablist">
+        {pane.tabs.map((tab, order) => (
+          <React.Fragment key={tab.key}>
+            {props.dropIndex === order ? <span className="dsh-notes-tab-drop" /> : null}
+            <div
+              role="tab"
+              aria-selected={tab.key === pane.active}
+              tabIndex={0}
+              className={`dsh-notes-tab${tab.key === pane.active ? ' dsh-notes-tab-on' : ''}`}
+              title={tab.path}
+              draggable
+              onDragStart={(event) => {
+                event.dataTransfer.setData('text/x-dsh-note-tab', tab.key)
+                event.dataTransfer.effectAllowed = 'move'
+              }}
+              onDragOver={(event) => {
+                // 落在 tab 的左半/右半 → 插到它前面/后面(Obsidian 的落点规则)
+                event.preventDefault()
+                event.stopPropagation()
+                const rect = event.currentTarget.getBoundingClientRect()
+                const after = event.clientX > rect.left + rect.width / 2
+                props.onDropHint({ pane: pane.id, index: order + (after ? 1 : 0) })
+              }}
+              onClick={() => props.onActivate(tab.key)}
+              onKeyDown={(event) => {
+                // 键盘也能切标签:Enter/Space 激活(事件来自内部的关闭按钮时不抢)
+                if (event.target !== event.currentTarget) return
+                if (event.key !== 'Enter' && event.key !== ' ') return
+                event.preventDefault()
+                props.onActivate(tab.key)
+              }}
+              onAuxClick={(event) => {
+                if (event.button === 1) {
+                  event.preventDefault()
+                  props.onClose(tab.key)
+                }
+              }}
+              onContextMenu={(event) => {
+                event.preventDefault()
+                props.onCloseOthers(tab.key)
+              }}
+            >
+              {tab.ref === true ? <span className="dsh-notes-tab-badge">↗</span> : null}
+              <span className="dsh-notes-tab-name">{tab.title}</span>
+              <button
+                type="button"
+                className="dsh-notes-tab-close"
+                title={t('tabs.close')}
+                aria-label={`${t('tabs.close')}: ${tab.title}`}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  props.onClose(tab.key)
+                }}
+              >
+                ×
+              </button>
+            </div>
+          </React.Fragment>
+        ))}
+        {props.dropIndex === pane.tabs.length && pane.tabs.length > 0 ? <span className="dsh-notes-tab-drop" /> : null}
+      </div>
+      <div className="dsh-notes-tabstrip-actions">
+        {/* 以前的裸「＋」分不清是新建还是打开;这里给放大镜 + 明确的「打开」文字(仍是同一个快速打开) */}
         <button
           type="button"
-          className="dsh-notes-btn"
-          title={pane.id === 'p1' ? t('tabs.splitRight') : t('tabs.moveLeft')}
-          onClick={() => props.onMoveToOther(pane.active as string)}
+          className="dsh-notes-btn dsh-notes-open-btn"
+          title={t('tabs.quickOpen')}
+          aria-label={t('tabs.quickOpen')}
+          aria-haspopup="dialog"
+          onClick={props.onQuickOpen}
         >
-          {pane.id === 'p1' ? '⇥' : '⇤'}
+          <IconSearch size={12} />
+          <span>{t('tabs.openShort')}</span>
         </button>
-      ) : null}
-      {props.split ? (
-        <button type="button" className="dsh-notes-btn" title={t('tabs.closeSplit')} onClick={props.onCloseSplit}>
-          {t('tabs.mergeShort')}
-        </button>
-      ) : null}
+        {pane.active !== null ? (
+          <button
+            type="button"
+            className="dsh-notes-btn"
+            title={pane.id === 'p1' ? t('tabs.splitRight') : t('tabs.moveLeft')}
+            aria-label={pane.id === 'p1' ? t('tabs.splitRight') : t('tabs.moveLeft')}
+            onClick={() => props.onMoveToOther(pane.active as string)}
+          >
+            {pane.id === 'p1' ? '⇥' : '⇤'}
+          </button>
+        ) : null}
+        {props.split ? (
+          <button
+            type="button"
+            className="dsh-notes-btn"
+            title={t('tabs.closeSplit')}
+            aria-label={t('tabs.closeSplit')}
+            onClick={props.onCloseSplit}
+          >
+            {t('tabs.mergeShort')}
+          </button>
+        ) : null}
+      </div>
     </div>
   )
 }

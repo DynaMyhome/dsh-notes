@@ -76,12 +76,14 @@ class TaskWidget extends WidgetType {
     readonly checked: boolean,
     readonly from: number,
     readonly to: number,
+    /** 阅读态:复选框只展示,不可点、不可聚焦切换。 */
+    readonly readOnly: boolean = false,
   ) {
     super()
   }
 
   eq(other: TaskWidget): boolean {
-    return other.checked === this.checked && other.from === this.from
+    return other.checked === this.checked && other.from === this.from && other.readOnly === this.readOnly
   }
 
   toDOM(view: EditorView): HTMLElement {
@@ -89,10 +91,13 @@ class TaskWidget extends WidgetType {
     box.type = 'checkbox'
     box.className = 'dsh-cm-task'
     box.checked = this.checked
-    box.addEventListener('mousedown', (event) => {
-      event.preventDefault()
-      view.dispatch({ changes: { from: this.from, to: this.to, insert: this.checked ? '[ ]' : '[x]' } })
-    })
+    box.disabled = this.readOnly
+    if (!this.readOnly) {
+      box.addEventListener('mousedown', (event) => {
+        event.preventDefault()
+        view.dispatch({ changes: { from: this.from, to: this.to, insert: this.checked ? '[ ]' : '[x]' } })
+      })
+    }
     return box
   }
 
@@ -117,20 +122,30 @@ class ImageWidget extends WidgetType {
     readonly to: number,
     /** 鼠标悬停提示('点击展开源码');由外壳按界面语言传入,默认英文兜底。 */
     readonly expandTitle: string = 'Click to show source',
+    /** 阅读态:图片只展示,点击不再把光标送进源码/展开 markdown。 */
+    readonly readOnly: boolean = false,
   ) {
     super()
   }
 
   eq(other: ImageWidget): boolean {
-    return other.url === this.url && other.alt === this.alt && other.from === this.from && other.expandTitle === this.expandTitle
+    return (
+      other.url === this.url &&
+      other.alt === this.alt &&
+      other.from === this.from &&
+      other.expandTitle === this.expandTitle &&
+      other.readOnly === this.readOnly
+    )
   }
 
   toDOM(view: EditorView): HTMLElement {
     // 图片 DOM(含尺寸预留与图题渲染)收敛在 editor/image-node.ts ——
     // 回退装饰层里的同款 widget 也用它,免得"改一处漏一处"。
     const wrap = imageNode(this.url, this.alt)
-    wrap.title = this.expandTitle
-    clickToReveal(wrap, view, this.from)
+    if (!this.readOnly) {
+      wrap.title = this.expandTitle
+      clickToReveal(wrap, view, this.from)
+    }
     return wrap
   }
 
@@ -166,6 +181,11 @@ export function decorateFromTree(
   sourceMode: boolean = isSourceMode(),
   /** widget 提示文案(图片/行内公式的 title);不传用英文兜底。 */
   expandTitle?: string,
+  /**
+   * 阅读态:选区**不还原源码**(`reveal:false`),点击图片/公式不再派发选区。
+   * 与可编辑预览共用同一套决策层/装饰,只是关掉"光标进去就展开"。
+   */
+  readOnly: boolean = false,
 ): DecorationSet {
   const state = view.state
   // 源码模式:一个装饰都不加(看到的就是磁盘上的纯 markdown);模式按**编辑器**传入
@@ -181,7 +201,8 @@ export function decorateFromTree(
     knownTitles: getKnownTitles?.() ?? new Set<string>(),
     // Typora 式:光标进入时**行内标记与公式**展开成源码;表格/代码块/图片这类块级
     // 结构由 StateField 的 widget 兜住,永远保持渲染(不是所有都展开,也不是都不展开)
-    reveal: true,
+    // 阅读态不还原:选区/查找/点击都不该把正文翻回源码。
+    reveal: !readOnly,
   })
   const ranges = []
   for (const description of descriptions) {
@@ -204,17 +225,17 @@ export function decorateFromTree(
         ranges.push(Decoration.replace({ widget: new BulletWidget() }).range(from, to))
       } else if (description.widget === 'task') {
         const checked = description.data?.checked === true
-        ranges.push(Decoration.replace({ widget: new TaskWidget(checked, from, to) }).range(from, to))
+        ranges.push(Decoration.replace({ widget: new TaskWidget(checked, from, to, readOnly) }).range(from, to))
       } else if (description.widget === 'math') {
         ranges.push(
-          Decoration.replace({ widget: new MathWidget(String(description.data?.tex ?? ''), from, to, expandTitle) }).range(from, to),
+          Decoration.replace({ widget: new MathWidget(String(description.data?.tex ?? ''), from, to, expandTitle, readOnly) }).range(from, to),
         )
       } else if (description.widget === 'image') {
         const destination = String(description.data?.destination ?? '')
         const url = resolveImageUrl(documentPath, destination)
         if (url !== undefined) {
           ranges.push(
-            Decoration.replace({ widget: new ImageWidget(url, String(description.data?.alt ?? ''), from, to, expandTitle) }).range(from, to),
+            Decoration.replace({ widget: new ImageWidget(url, String(description.data?.alt ?? ''), from, to, expandTitle, readOnly) }).range(from, to),
           )
         }
       }
@@ -255,25 +276,34 @@ class MathWidget extends WidgetType {
     readonly to: number,
     /** 鼠标悬停提示('点击展开源码');由外壳按界面语言传入,默认英文兜底。 */
     readonly expandTitle: string = 'Click to show source',
+    /** 阅读态:公式只展示,点击不再把光标送进源码/展开 markdown。 */
+    readonly readOnly: boolean = false,
   ) {
     super()
   }
 
   eq(other: MathWidget): boolean {
-    return other.tex === this.tex && other.from === this.from && other.expandTitle === this.expandTitle
+    return (
+      other.tex === this.tex &&
+      other.from === this.from &&
+      other.expandTitle === this.expandTitle &&
+      other.readOnly === this.readOnly
+    )
   }
 
   toDOM(view: EditorView): HTMLElement {
     const span = document.createElement('span')
     span.className = 'dsh-cm-math'
-    span.title = this.expandTitle
     try {
       span.innerHTML = temml.renderToString(this.tex, { throwOnError: false })
     } catch {
       span.textContent = this.tex
     }
     // 点公式任意位置 → 光标进入公式范围 → 决策层还原成 `$…$` 源码
-    clickToReveal(span, view, this.from)
+    if (!this.readOnly) {
+      span.title = this.expandTitle
+      clickToReveal(span, view, this.from)
+    }
     return span
   }
 

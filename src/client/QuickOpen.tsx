@@ -29,9 +29,18 @@ export function QuickOpen({ t, notes, onPick, onClose }: QuickOpenProps): React.
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  /** 打开前的焦点位置(编辑器 / 「打开」按钮 / 别的控件);关闭时还回去。 */
+  const returnFocusRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
+    returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     inputRef.current?.focus()
+    return () => {
+      // Esc / 选中一篇后关闭:把键盘焦点还给触发处(别掉到 body)
+      const previous = returnFocusRef.current
+      if (previous !== null && previous.isConnected) previous.focus()
+    }
   }, [])
 
   const matches = useMemo(() => {
@@ -48,6 +57,12 @@ export function QuickOpen({ t, notes, onPick, onClose }: QuickOpenProps): React.
     onPick(note)
     onClose()
   }
+
+  // 方向键移动高亮项时,把它滚进列表可视区(窄侧栏 + 很多笔记时高亮项可能在下面)
+  useEffect(() => {
+    const active = listRef.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')
+    active?.scrollIntoView?.({ block: 'nearest' })
+  }, [index, matches.length])
 
   return (
     <div
@@ -66,6 +81,8 @@ export function QuickOpen({ t, notes, onPick, onClose }: QuickOpenProps): React.
       }}
     >
       <div
+        role="dialog"
+        aria-label={t('tabs.quickOpen')}
         style={{
           width: '88%',
           maxWidth: '460px',
@@ -74,13 +91,24 @@ export function QuickOpen({ t, notes, onPick, onClose }: QuickOpenProps): React.
           flexDirection: 'column',
           borderRadius: '10px',
           border: '1px solid var(--dsw-alias-border-l2)',
-          background: 'var(--dsw-alias-bg-overlay)',
+          // 浮层材质:与宿主菜单同一套 token + blur(不能只用半透明的 bg-overlay,正文会透过来)
+          background: 'var(--dsw-specific-menu, var(--dsw-alias-bg-overlay))',
+          backdropFilter: 'var(--dsw-menu-backdrop-filter, blur(24px) saturate(140%))',
+          WebkitBackdropFilter: 'var(--dsw-menu-backdrop-filter, blur(24px) saturate(140%))',
           boxShadow: '0 16px 40px rgba(0,0,0,.28)',
           overflow: 'hidden',
         }}
       >
         <input
           ref={inputRef}
+          role="combobox"
+          aria-label={t('quick.placeholder')}
+          aria-expanded="true"
+          aria-controls="dsh-notes-quick-list"
+          aria-autocomplete="list"
+          aria-activedescendant={matches.length > 0 ? `dsh-notes-quick-${index}` : undefined}
+          autoComplete="off"
+          spellCheck={false}
           value={query}
           placeholder={t('quick.placeholder')}
           onChange={(event) => {
@@ -116,16 +144,26 @@ export function QuickOpen({ t, notes, onPick, onClose }: QuickOpenProps): React.
             borderBottom: '1px solid var(--dsw-alias-border-l1)',
           }}
         />
-        <div style={{ flex: '1 1 auto', minHeight: '0', overflow: 'auto', padding: '4px' }}>
+        <div
+          ref={listRef}
+          id="dsh-notes-quick-list"
+          role="listbox"
+          aria-label={t('tabs.quickOpen')}
+          style={{ flex: '1 1 auto', minHeight: '0', overflow: 'auto', padding: '4px' }}
+        >
           {matches.length === 0 ? (
-            <div style={{ padding: '10px', fontSize: cssSize(12), color: 'var(--dsw-alias-label-secondary)' }}>
+            <div role="status" style={{ padding: '10px', fontSize: cssSize(12), color: 'var(--dsw-alias-label-secondary)' }}>
               {t('quick.empty')}
             </div>
           ) : (
             matches.map((note, position) => (
               <div
                 key={note.id}
+                id={`dsh-notes-quick-${position}`}
+                role="option"
+                aria-selected={position === index}
                 onMouseEnter={() => setIndex(position)}
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => pick(position)}
                 style={{
                   display: 'flex',

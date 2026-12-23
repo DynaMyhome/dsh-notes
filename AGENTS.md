@@ -1,6 +1,6 @@
 # dsh-notes — 项目规则(agent 必读)
 
-DSH 的**笔记工作区**插件:右侧栏一个独立「笔记」区域(内部 = 可收起的笔记树 + Markdown 编辑器)。
+DSH 的**笔记工作区**插件:右侧栏一个独立「笔记」区域(内部 = 可收起的笔记树「文件 / 大纲 / 搜索 / 链接」+ Markdown 编辑器,每栏可切**阅读 / 预览 / 源码**三态)。
 笔记就是**普通 `.md` 文件**;索引只是一层**薄映射**。
 
 ## 四条硬不变量(改动前先读)
@@ -23,7 +23,8 @@ DSH 的**笔记工作区**插件:右侧栏一个独立「笔记」区域(内部 
 3. **只有一套内容工具。** 读/写/改/搜继续用 `read` / `write` / `edit` / `glob` / `grep` / `bash`;
    本插件只额外提供 `knowledge` 工具(登记/注销/归类/分类树/未归类/重扫)。不许再长一套 note CRUD。
 4. **不改 DSH 核心。** 只用官方扩展点:`ctx.sidebarRightTabs` / `ctx.slots`(`sidebar.right.pane.tab`)、
-   `webServer.register`(自鉴权)、`fs`(守卫式写入)、`workspaceFiles`(只读 Remote)。权威接口面以
+   `webServer.register`(路由准入/鉴权;DSH 0.3+ 官方 `auth:'required'`,旧版 0.2.x 保留 `requestRejection`)、
+   `fs`(守卫式写入)、`workspaceFiles`(只读 Remote)。权威接口面以
    `cordis_inspect_list` / `cordis_inspect_query` 与已安装包的 `lib/types/*.d.ts` 为准。
 
 ### 平台约定(改路径 / 文件名之前先读)
@@ -54,7 +55,7 @@ Windows node 上实测:这类问题一次红 12 条。宿主 `fs` 与 Win32 API 
 | 自忽略文件 | `<root>/.dsh-notes/.gitignore`(内容 `*`) | 让插件数据不进用户的 `git status` |
 | 扫描缓存 `relPath → {v,s,id}` | `$DSH_HOME/knowledge/index/<workspaceKey>.json` | 派生数据(删了只影响扫描速度) |
 | 已知工作区根表 | `$DSH_HOME/knowledge/workspaces.json` | 机器状态(切换器列表 + `lastUsedAt`) |
-| 标签/分屏布局、字号 | 浏览器 `localStorage` | **设备本地**(刻意不跟着工作区走) |
+| 标签/分屏布局、每栏三态模式、字号 | 浏览器 `localStorage`(布局在 `dsh-notes:tabs:<workspaceKey>`) | **设备本地**(刻意不跟着工作区走) |
 
 几条不变量:
 
@@ -142,8 +143,8 @@ Windows node 上实测:这类问题一次红 12 条。宿主 `fs` 与 Win32 API 
 | --- | --- | --- |
 | **决策层(纯函数)** | `lib/markdown-render.js` + `lib/markdown-syntax.js` | 输入「语法树 + 文本 + 选区 + knownTitles」,输出装饰**描述**(`line`/`hide`/`mark`/`widget`)。"该藏还是该露"的规则**只在这里**;`==高亮==`、`[[双链]]`、`$…$`、`$$…$$` 在 syntax 文件里注册成 lezer 真节点(不用正则二次扫描) |
 | **行内层(ViewPlugin)** | `src/client/editor/decorate.ts` | 把描述翻译成 CM6 装饰。插件层**不能跨行替换**,所以这里只做行级/行内;出错由 `safeBuild` 兜底(退回旧构建器 → 空集),绝不让装饰层带崩编辑器 |
-| **块级层(StateField)** | `src/client/editor/table.ts` | 跨行替换**只能**由 StateField 提供:元数据 chip、真 `<table>` widget(单元格就地编辑、表内右键插删行列)、代码卡、块级公式、**网页演示 iframe**。它在**每次文档/选区变更**都重建 → 构建有 try/catch(`safeTableDecorations`),且按**每个编辑器**的 `sourceMode` 决定加不加装饰 |
-| **装配** | `src/client/editor/setup.ts` | `createEditor()` 组装主题/键位/输入规则/点击命中/工具栏命令;`livePreview(documentPath, getKnownTitles, sourceMode, expandTitle)` 与 `tableBlocks(sourceMode, strings, getKnownTitles, embed)` 在这里挂上去(widget 文案经 `strings`、演示上下文经 `embed` 一路传到 `table.ts`)。**两栏分屏时两者都必须按编辑器取模式**,读模块级单例会让"另一栏切源码 → 这栏装饰全丢" |
+| **块级层(StateField)** | `src/client/editor/table.ts` | 跨行替换**只能**由 StateField 提供:元数据 chip、真 `<table>` widget(单元格就地编辑、表内右键插删行列)、代码卡、块级公式、**网页演示 iframe**。它在**每次文档/选区变更**都重建 → 构建有 try/catch(`safeTableDecorations`),且按**每个编辑器**的 `sourceMode` / `readOnly`(阅读态)决定加不加装饰与 widget 能不能展开/编辑 |
+| **装配** | `src/client/editor/setup.ts` | `createEditor()` 组装主题/键位/输入规则/点击命中/工具栏命令;`livePreview(documentPath, getKnownTitles, sourceMode, expandTitle, readOnly)` 与 `tableBlocks(sourceMode, strings, getKnownTitles, embed, readOnly)` 在这里挂上去(widget 文案经 `strings`、演示上下文经 `embed`、阅读态经 `readOnly` 一路传到 `table.ts`)。**两栏分屏时三者都必须按编辑器取模式**,读模块级单例会让"另一栏切源码 → 这栏装饰全丢" |
 
 **四条硬规则(都是踩过的坑,动热路径前先读):**
 
@@ -268,6 +269,48 @@ Temml 只输出 MathML,而**可拉伸定界符**(`\left\{` / `\begin{cases}` 的
   当成**真实的编辑**读回文档(实测:塞一个 `test` 节点 = 文档多 12 个字符并触发自动保存)。
   要量 CSS 就把测试节点挂到 **`.cm-scroller`**(它不在 contenteditable 里)或干脆用离线页面。
 
+### 阅读模式、三态与只读防线(v0.9.0 起;改编辑器模式前先读)
+
+每栏的编辑器模式是 **`reading` / `preview` / `source`** 三态(`src/client/editor/mode.ts`):
+`preview` 可编辑、标记隐藏;`source` 可编辑、显示原始 Markdown;`reading` 复用同一份文档、
+同一套预览装饰/块级 widget,但只读且排版更安静。默认仍是 `preview`。
+
+- **按栏独立、随布局持久化**:`PaneState.mode` 存在 `localStorage['dsh-notes:tabs:<workspaceKey>']`
+  的布局里(`setPaneMode` 只改目标栏,标签/活动项/另一栏原样;同值返回原引用)。`loadLayout` 读旧数据时
+  `mode` → 栏上的旧 `sourceMode` → 顶层旧 `sourceMode` → `preview`,**缺字段绝不丢旧标签/布局**;
+  旧 `sourceMode:true` 映成 `source`、`false`/缺失映成 `preview`。切工作区各用各的布局,互不污染。
+- **切模式只重建编辑器,不重读磁盘**:沿用「编辑安全」第 1 条 —— 用当前文档 + 当前光标/滚动重建,
+  `versionRef`/`dirtyRef` 保留;切之前关掉编辑弹层/右键菜单。载入 effect 依赖仍只有 `[note.path, sessionId]`,
+  **不要把 `mode` 或切换回调放进去**。
+- **阅读态的只读防线(四条同时成立,缺一不可)**:
+  1. `EditorState.readOnly.of(true)` 挡 CM6 内置输入/粘贴/拖放(搜索面板自动隐藏替换);
+  2. `EditorView.editable.of(false)` → `contenteditable=false`(不是可写编辑器);
+  3. `EditorState.transactionFilter` 用 `allowEditorTransaction(reading, docChanged, external)`:
+     **任何未带 `externalSync` 标注的改文档事务一律丢弃**(`!reading || !docChanged || external`);
+     纯选区/滚动事务照常放行,**带 `externalSync` 标注的外部重载/历史恢复/撤销外部改动照常放行**;
+  4. 不装 history / closeBrackets / autocompletion / dropCursor / 矩形选区 / 编辑类 keymap;
+     只留 `Mod-s`(保存已有未落盘编辑)、`Mod-f` + `searchKeymap`(搜索/选择,不改文档)、wiki 链接与
+     http(s)/mailto 外链点击、滚动。
+- 阅读态仍显式给内容区 `tabindex=0`(CM6 会按 readOnly 写 `aria-readonly="true"`):不是可写,
+  是为了让 `Mod-f`、大纲/搜索跳转和键盘滚动能收到 keydown。焦点在阅读正文时不要套按钮式蓝色焦点框,
+  保留内部文本选区高亮。
+- **widget/外壳也按 `readOnly` 收口**:装饰层 `decorateFromTree(..., readOnly)` 不因选区展开源码
+  (加粗/链接/图片/公式保持渲染)；任务复选框 `disabled`;行内图片/公式、代码卡、元数据 chip 不可点开;
+  块级表格不建输入框/不挂编辑 mousedown;`EditorView.domEventHandlers` 不注册粘贴/拖入图片上传;
+  编辑器 host 的 drag/drop 在阅读态被拒绝(不插 `[[标题]]`、不开标签)、编辑右键菜单直接放行原生菜单;
+  `tableAction` / `moveSection` 等命令入口都在 `reading` 时早退。工具栏在阅读态只留「阅读 · 只读」标识
+  与三态分段按钮,**不渲染**编辑工具条、插入/更多菜单、历史与保存按钮。
+- **阅读排版**:`setup.ts` 的 `&.dsh-notes-reading` 主题 —— 基准字号
+  `calc(14.5px * var(--dsh-notes-scale) + var(--dsh-content-font-delta))`;`.cm-scroller` 行高 1.78、
+  `cursor:default`;`.cm-content` `max-width:min(720px,100%)` 居中、padding `26px clamp(14px,5%,32px) 40vh`、
+  `caretColor:transparent`;光标隐藏。**沿用既有宽度硬规则**(`.cm-content{min-width:0;overflow-wrap:anywhere}`、
+  `.cm-scroller{overflow-x:hidden}`、表格外壳 `max-width:100%;overflow-x:auto`)——正文仍不横滚、宽表格仍只滚自己;
+  `styles.ts` 的 `.dsh-notes-editor-pane` 仍是容器查询容器,模式分段在固定右簇。
+- **可执行守卫**:纯模型/旧布局映射在 `test/reading-mode.test.mjs`;只读行为在 `test/reading-state.test.mjs`
+  —— 用 esbuild 打包真实 `setup.ts`、在 Node 里调用 `createEditorState` 得到**真实 CM6 State**
+  (无 jsdom/Playwright,所以真实 DOM 键盘/鼠标/IME 事件不在其中,由 `contenteditable=false` +
+  `state.readOnly` + 事务过滤三层兜底)。不要把单元测试说成浏览器实机验证。
+
 ## 历史快照与写前钩子(v0.7.0 起;改这块前先读)
 
 目标只有三个:**agent 改坏了能回到改之前**、能翻几个旧版本、**不干扰 Markdown 正常读写**。
@@ -342,7 +385,8 @@ Temml 只输出 MathML,而**可拉伸定界符**(`\left\{` / `\begin{cases}` 的
 - 客户端每 1.5s `POST /dsh-notes/stat`(只 `stat`、不读正文,一次问完本布局所有打开标签),
   按"页面可见 + 这个 tab 在显示"门控;干净就静默重载(保留光标/滚动)、脏就弹既有冲突横幅。
 - 不引 SSE/WebSocket 的理由:① 写前钩子只覆盖**工具**写入,Obsidian / vim / bash 都不经过它,
-  要覆盖它们无论如何都得有第二个机制 —— 那正好就是轮询;② 本插件的路由是自鉴权纯 HTTP,
+  要覆盖它们无论如何都得有第二个机制 —— 那正好就是轮询;② 本插件的路由是走鉴权准入的纯 HTTP
+  (0.3+ 官方 `auth:'required'` / 旧版 `requestRejection`,见「路由与鉴权契约」),
   没有推送通道,而 `fs.watch` 在 WSL/drvfs 上实测收不到事件;③ 轮询复用了既有 4s 树轮询那套
   门控/单定时器写法,零新基础设施。
 - 两个"不要误报"的护栏:`savingRef`(保存飞行中跳过)与 `beaconTextRef`(还有一次 beacon 写入
@@ -367,7 +411,7 @@ Temml 只输出 MathML,而**可拉伸定界符**(`\left\{` / `\begin{cases}` 的
 
 - **标题 = 文件名**(Obsidian 模型)。正文里的 H1 只是正文,`[[链接]]` 也按文件名解析。
 - `dsh-note-id` 只在**纳入那一刻**写入;预览模式把它收成一行「⋯ 元数据」chip
-  (点一下展开源码)。保存时若发现 id 被删/被改,Host 会按索引**写回**并在响应里带
+  (点一下展开源码;阅读模式同样保持收起且不可点开)。保存时若发现 id 被删/被改,Host 会按索引**写回**并在响应里带
   `restoredId` —— 这是身份标识的兜底,`editor.idRestored` 会提示用户。
 - **标签栏 + 左右分屏**:每栏一条自己的标签栏;布局按工作区存 localStorage
   (`dsh-notes:tabs:<workspaceKey>`),最多 8 个标签/栏;标签页保持挂载(切标签不重读盘)。
@@ -418,8 +462,8 @@ Temml 只输出 MathML,而**可拉伸定界符**(`\left\{` / `\begin{cases}` 的
 ## 编辑安全(改编辑器前先读这五条,全是踩过的)
 
 1. **重建编辑器只有两个合法理由:「载入」与「切模式」。** 载入 effect 的依赖**只有**
-   `[note.path, sessionId]` —— 把 `sourceMode` 或回调放进去,它们一变就重读磁盘,800ms 自动保存
-   窗口里没落盘的输入会被磁盘内容覆盖(用户实测:切一次「源码/预览」,刚打的字静默消失)。
+   `[note.path, sessionId]` —— 把 `mode`/`sourceMode` 或回调放进去,它们一变就重读磁盘,800ms 自动保存
+   窗口里没落盘的输入会被磁盘内容覆盖(用户实测:切一次「源码/预览」,刚打的字静默消失;现在阅读/预览/源码三态同一规矩)。
    切模式走单独那条 effect:**用当前文档 + 当前光标/滚动**重建,`versionRef`/`dirtyRef` 原样保留。
 2. **卸载前必须 flush。** cleanup 里先取文本 → destroy → `void saveRef.current(text)`;
    `save()` 因此拆成能吃文本的 `saveText(text)`。
@@ -447,19 +491,64 @@ Temml 只输出 MathML,而**可拉伸定界符**(`\left\{` / `\begin{cases}` 的
 
 ## 功能现状(已交付,别重复造)
 
-- **编辑器**:预览/源码**按栏独立**(编辑器条**右侧固定簇**里的那个按钮切换,不参与工具栏滚动);
-  工具栏 **22 键**(6 组 + 4 弹层:标题 / 链接 / 表格 / 公式),另有 **2 个整篇动作**(预览/源码、保存)
-  固定在右侧 —— 它们以前排在工具栏末尾,默认侧栏宽度下会被挤出可视区;
-  右键菜单 = 「引用此处」+ 文本格式 / 段落设置 / 插入(**表内**右键换成插删行列);
+- **编辑器三态 + 只读阅读视图**(v0.9.0):每栏独立在**阅读 / 预览 / 源码**间切换(`PaneState.mode`,
+  随布局按工作区持久化,旧 `sourceMode` 布局兼容映射);阅读态复用预览装饰/块级 widget 但只读,
+  `readOnly + editable(false) + transactionFilter + 无编辑扩展/命令` 四层防线(详见「阅读模式、三态与只读防线」);
+  轻量单栏排版(最大宽度 `min(720px,100%)` 居中、行高 1.78、14.5px 基准随字号缩放/宿主字号增量),
+  正文仍不横滚、宽表格只滚自己;可搜索/键盘滚动、点 wiki 与外链、保存已有未落盘编辑。
+- **自适应工具栏 + 菜单**(v0.9.0):不再是一排 22 个按钮 —— 常显高频动作(撤销/重做,较宽时标题 H▾、
+  粗体/斜体),其余归入带文字的「插入 ▾」(链接/图片/网页演示/表格/公式/双链/代码块/分隔线)与
+  「更多 ▾」(文本格式/标题 H1–H6+正文胶囊/段落/插入/历史版本);容器查询按**该栏实际宽度**
+  在 540/480/19.5em/260px 逐级收起(整体收进「更多」,不丢动作;旧 22 个动作一个不少,纯模型
+  `editor/toolbar-model.ts` 有守卫)。`ActionMenu` 打开即聚焦第一项,方向键/Home/End 循环
+  (`menu-nav.ts` 纯函数),Esc/Tab 关闭并把焦点还给触发按钮;菜单项是带文字 `menuitem`。
+  整篇动作(历史版本/三态分段/保存)固定在右侧不参与横向滚动。
+- **标签条与错误态/可达性**(v0.9.0):标签只横向滚动标签自身,右侧固定「打开」(放大镜+文字,
+  仍是快速打开)、分屏/合并;标签可用 Enter/Space 激活,活动栏与「当前活动笔记」保持一致。
+  QuickOpen 补 `role=dialog/combobox/listbox/option`、`aria-activedescendant`、方向键高亮项
+  `scrollIntoView`,关闭后把焦点还给打开前的元素;`Aa` 浮层 Esc 归还焦点、
+  `error close` 有 `aria-label`;树读取失败时不再同时显示「这个工作区还没有笔记」误称空态,
+  标题栏在 `tree===null && !loading` 时显示「读取失败」;编辑器载入失败只显示错误条;
+  浮层统一宿主菜单材质(`--dsw-specific-menu` + `backdrop-filter`)。
+- **左栏全文搜索**(v0.9.0):左列四个标签页「文件 / 大纲 / 搜索 / 链接」;搜索跨**当前工作区已登记笔记**
+  做字面、大小写不敏感、逐行子串匹配(含 frontmatter;不是正则、不跨行、不拆词),空查询不读盘;
+  每次现场读盘、**无持久索引/缓存**;单篇 2MiB 上限,默认 100 条/硬顶 200/单篇 50/上下文 40 字符,
+  截断标 `truncated`,读失败或超大计入 `skipped`+`errors`;只接受工作区根内已登记 Markdown
+  (挡 `.dsh-notes/`、`.trash/`、realpath 符号链接逃逸、未登记/其它工作区/回收站)。
+  `GET /dsh-notes/search?sessionId=&workspaceKey=&query=&limit=`(JSON 信封,只读);
+  面板 280ms debounce、回车立即搜、输入法合成期间不提交、请求序号 + `AbortSignal` 丢弃过期响应,
+  结果按笔记分组,点命中打开笔记并跳到该行(`jump.ts` 的 `noteId` 校验防止旧请求落到别的笔记)。
+  纯逻辑在 `lib/search.js` + `src/client/search-panel.ts`,界面 `SearchPanel.tsx`。
+- **左栏链接上下文**(v0.9.0):跟随当前活动栏的活动标签(仅当前工作区已登记笔记;无笔记/只读映射/
+  未登记有引导空态),只读展示**被引用**(反向链接)与**引用到**(出链);只识别显式
+  `[[目标]]` / `[[目标|别名]]`,排除 frontmatter、围栏代码块、行内代码、`![[嵌入]]`;
+  `#标题`/`^块` 不解析(整段当字面 target);标题 = 文件名、大小写敏感精确匹配;
+  `resolved` / `unresolved` / `ambiguous` 三态;重名组只列全部 `candidates` 由用户点选,
+  **绝不自动挑第一篇**;当前笔记标题重名时 `ambiguous:true`、不展示反链、列 `titleCandidates`;
+  不自动改正文/建目标。`GET /dsh-notes/links?sessionId=&workspaceKey=&noteId=`(JSON 信封,只读,无缓存);
+  当前笔记读不到/超 2MiB 直接报错,其它来源失败计 `skipped`+`errors`。
+  `lib/links.js` 纯解析+分组,`src/client/link-panel.ts` 状态机/判定(含 `outgoingAction`/`pickOutgoingCandidate`/
+  `linkTreeSignature`),界面 `LinksPanel.tsx`。刷新信号:手动刷新、当前笔记保存(`onSaved`)、
+  打开标签外部版本变化、树里已登记笔记新增/移除/改名/移动(`linkTreeSignature` 只在链接相关字段变化时 bump,
+  置顶/排序/跨工作区映射不触发;4s 树轮询无变化不重扫全库);无新增轮询;面板隐藏时不发请求,切回可见补取。
+- **维护中心接入**(v0.9.0):仓库根 `maintenance.json`(specVersion `1.0`,`software`/`repository`/
+  `kind:["dsh-plugin"]`/`surfaces` 声明 `dsh-plugin` 入口 `lib/index.js` 的真实 `knowledge` 工具),
+  随包发布(`package.json.files` 含 `maintenance.json`);README 新增「维护与反馈」段。
+  不新增 per-software 反馈工具/Skill/页面/后端,只用全局 `maintenance_feedback`,不依赖维护中心在线;
+  **维护中心状态 `accepted`**(deterministic passed + agentBehavior passed,`behaviorCoverage:["dsh-plugin"]`,
+  `agentTrials: 21`);验收环境、六个场景、旧证据路径与范围限制见「维护中心接入」小节。
+- **编辑器其余既有能力**:右键菜单 = 「引用此处」+ 文本格式 / 段落设置 / 插入(**表内**右键换成插删行列);
   `[[` 补全(Tab 接受、不再多出 `]]`);图片粘贴/拖入;大纲面板;`Ctrl/Cmd+S/F/B/I/E`、
-  `Ctrl+1…6/0`、表格内 Tab 跳单元格。
+  `Ctrl+1…6/0`、表格内 Tab 跳单元格;弹层含标题/链接/表格/公式;旧两态按钮已由三态分段替换。
 - **拖放语义**:从左栏拖笔记 → **落进正文 = 插入 `[[标题]]`**(不开标签)、**落到标签栏 = 新开标签**;
   拖到编辑区左右边缘带 = 落到对应分栏。
-- **标签与分屏**:每栏自己的 `＋`;跨栏拖动、栏内按中线重排、空栏自动收;`Ctrl/Cmd+PageUp/Down`
+- **标签与分屏**:每栏标签条右侧固定「打开 / 分屏 / 合并」(打开=快速打开,不再是裸 `＋`);
+  跨栏拖动、栏内按中线重排、空栏自动收;`Ctrl/Cmd+PageUp/Down`
   切栏(**+Shift** 把当前标签搬到另一栏);撤销按钮**先**回退"同一标签内的跳转历史"(点 `[[链接]]`
   跳走后,撤销回上一篇),没有再走文档撤销。
-- **侧栏**:笔记树(右键菜单、拖拽)+ 纳入管理面板(最近 / 文件夹 / 已忽略 + 扫描范围 + 批量)
-  + 回收站 + 大纲,四块共用一套 `ContextMenu` / panel 样式。
+- **侧栏**:左列四个标签页「文件 / 大纲 / 搜索 / 链接」;笔记树(右键菜单、拖拽)+ 纳入管理面板
+  (最近 / 文件夹 / 已忽略 + 扫描范围 + 批量)+ 回收站 + 大纲,共用一套 `ContextMenu` / panel 样式;
+  搜索/链接面板的纯逻辑与请求取消、错误态、局部结果(partial)见上。
 - **纳入管理 v0.4.0**:「最近」**默认按修改时间倒序**并显示时间;排序可选
   时间 / 名称 / 路径 / 大小 × 升降序(`src/client/scan-sort.ts`,纯函数带单测);
   扫描范围既能手打相对路径,也能点 **「选择目录…」浏览着挑**
@@ -512,7 +601,8 @@ Temml 只输出 MathML,而**可拉伸定界符**(`\left\{` / `\begin{cases}` 的
   其它编辑器、笔记面板自己的保存都算;扫描不完整时只 stat、不删条目。
   现象/根因/实测见「历史快照与写前钩子」那节的「扫描兜底为什么必须包含 `notes/` 之外的笔记」。
 - **网页演示**(v0.8.0,2026-11-03):` ```embed <路径> ` 围栏 → 就地沙箱 iframe,演示页真的
-  能跑(工具 **21→22 键**,插入组 + 右键「插入」都有入口)。只服务当前工作区内的 `.html/.htm`;
+  能跑(v0.8.0 时工具 **21→22 键**,插入组 + 右键「插入」都有入口;v0.9.0 起旧 22 个动作改由高频直接按钮
+  +「插入 / 更多」菜单覆盖,一个不少)。只服务当前工作区内的 `.html/.htm`;
   脚本可跑但**断网**、拿不到宿主(`sandbox` 无 `allow-same-origin`);底边可拖高度并按文件记住;
   光标进围栏 → 源码。语法/安全模型/热路径坑见「渲染管线与热路径」的「网页演示」小节,
   Host 侧 `readEmbed` + `GET /dsh-notes/embed`,配置 `htmlEmbed`(默认开)。
@@ -528,16 +618,44 @@ Temml 只输出 MathML,而**可拉伸定界符**(`\left\{` / `\begin{cases}` 的
 - `.md` 的官方渲染实现是 `documentPreviews` 的 `…/markdown`(priority `builtin`);将来若要接管
   文件树里的 `.md` 预览,注册 `priority:'extension'` 的同扩展实现即可,不必改核心。
 
+## 路由与鉴权契约(DSH 0.3+ 与旧版 0.2.x;改 `lib/routes.js` 前先读)
+
+`/dsh-notes/*` 不在官方 `/api` 栅栏内,**每条路由都必须经过鉴权**;客户端未改、App 未重启即可恢复
+依赖的是下面这套三态契约(`lib/routes.js` 的 `routeAuthMode(connection)`):
+
+- **`official`(DSH 0.3+,当前安装 0.3.0-rc.4 实测)**:`ctx.connection` 已没有
+  `requestRejection`(旧版 0.2.x 的 `connection-page-peer` 迁移移除),改为 `connection.admit` +
+  `webServer.register` 的官方路由准入。注册每个路由时必须显式带 **`auth: 'required'`**(不是匿名路由);
+  宿主 WebServer 在进入 handler 前校验 Host/Origin/凭据,并把通过准入的 **owner Peer 作为第三个参数**
+  传入;handler 在 `peer === undefined` 时**仍返回 403 `UNAUTHORIZED`**(纵深防御),绝不默认放行。
+  **绝不能再调用 `requestRejection`** —— 2026-12-23 的 issue #1 就是 `TypeError` 被
+  `catch { rejection = 403 }` 吞成「未授权」,导致已登录 Desktop 下树/保存等所有路由 403。
+- **`legacy`(旧版 0.2.x)**:`typeof connection.requestRejection === 'function'` → 保留原来的
+  逐请求检查 `requestRejection({ headers: req.headers })`,有拒绝值就回 403 `UNAUTHORIZED`;
+  注册路由**不带** 0.3+ 才有的 `auth` 字段,旧 WebServer 不认识它。**不要删掉这条旧版兼容。**
+- **`unsupported`**:两套契约都识别不到 → `log.warn` 并让所有路由回 **503 `UNAUTHORIZED`**,
+  **失败关闭**;绝不因为方法不存在而默认放行、也不把它降级成匿名公开路由。
+- 所有路由(含 v0.9.0 新增的 `GET /search`、`GET /links`,以及树/保存/历史/资产/`GET /embed`)
+  都经同一个 `on()` → `makeHandler(..., { authMode })` 注册,不另开旁路。
+- 测试:`test/routes-auth.test.mjs` **8 条**(模式识别 / 0.3+ `auth:'required'` 非匿名 / Desktop 经
+  Electron 代理已认证 200 / Web 同源 cookie POST 200 / 坏 Host·Origin·Fetch Metadata 403 /
+  无·错凭据 401 / 绕过 WebServer 缺 Peer 403 / 未知契约 503);issue #1 相关 21 条与全量
+  **413/413** 通过。根 Agent 在真实已登录 Desktop 验证 Notes 树恢复显示 **9 篇 / 3 分类**并成功
+  打开笔记(未改客户端、未重启 App)。改 `lib/routes.js` 后先跑 `test/routes-auth.test.mjs` 与
+  `test/routes.test.mjs`,再跑全量。
+
 ## 目录
 
 | 路径 | 作用 |
 | --- | --- |
 | `lib/index.js` | Host 半:配置、索引装配、路由注册、`knowledge` 工具 |
-| `lib/service.js` | 工作区解析与切换、扫描(目录前沿续走)、三类分类、回收站、守卫式保存、**只读网页演示 `readEmbed`(工作区边界 + `.html/.htm` + 8MB)**;**每个工作区一份 registry**(`registryFor` / `persist(key)`) |
+| `lib/service.js` | 工作区解析与切换、扫描(目录前沿续走)、三类分类、回收站、守卫式保存、**只读网页演示 `readEmbed`(工作区边界 + `.html/.htm` + 8MB)**;**每个工作区一份 registry**(`registryFor` / `persist(key)`);**只读 `searchNotes` / `linkContext`**(共用 `collectRegisteredNotes` 范围闸门 + `readRegisteredNoteText` 2MiB 上限:只认当前工作区已登记 Markdown、根内 + realpath、排除 `.dsh-notes`/`.trash`、无缓存) |
 | `lib/store.js` | **存储位置决策 + 数据切片 + 路径记法(纯函数)**:工作区/机器本地路径、切片与合并、键的认领、**绝对 ⇄ 工作区相对的转换(`relativizeState` / `toAbsolute` / `toWorkspaceRel`)**;单测 `test/store.test.mjs` |
 | `lib/registry.js` | 按工作区的薄索引(登记/忽略/忽略 glob/扫描根/最近使用) |
-| `lib/notes.js` | 纯函数:路径 / frontmatter / 标题(=文件名)/ glob 匹配 / **`mtimeOfVersion`(版本号 → mtime)** / **`detectEol`·`applyEol`·`normalizeEol`** / `relativeToWorkspace` |
-| `lib/routes.js` | 内容路由 `/dsh-notes/*`(全部接受 `workspaceKey`);`GET /embed` 是唯一**不回 JSON 信封**的一条(回文件字节 / HTML 错误页,自带 `EMBED_CSP`) |
+| `lib/notes.js` | 纯函数:路径 / frontmatter / 标题(=文件名)/ glob 匹配 / **`mtimeOfVersion`(版本号 → mtime)** / **`detectEol`·`applyEol`·`normalizeEol`** / **`LINE_SPLIT`(与 CM6 一致的 CRLF / 孤立 CR / LF 分行)** / `relativeToWorkspace` |
+| `lib/routes.js` | 内容路由 `/dsh-notes/*`(全部接受 `workspaceKey`);只读 GET `GET /dsh-notes/search`(query=`query`,`limit`,空/纯空白查询不读盘,非法 limit 400)与 `GET /dsh-notes/links`(noteId 必填,缺/找不到 404),都回 JSON 信封 `{ok,value}`;`GET /embed` 是唯一**不回 JSON 信封**的一条(回文件字节 / HTML 错误页,自带 `EMBED_CSP`);**路由鉴权 `routeAuthMode` 三态**(`legacy` 0.2.x `requestRejection` / `official` 0.3+ `auth:'required'`+Peer / `unsupported` 503 失败关闭),全部路由共用 `on()`/`makeHandler`(见「路由与鉴权契约」) |
+| `lib/search.js` | **跨笔记检索纯逻辑**(无磁盘):`scanNoteText` 字面逐行不重叠匹配,`foldSearchCase` 保证 UTF-16 长度不变(个别字符折叠会变长时保留原样以免列号错位),`NOTE_SCAN_MAX_BYTES=2MiB`、`SEARCH_DEFAULT_LIMIT=100`、`SEARCH_MAX_MATCHES=200`、`SEARCH_MAX_MATCHES_PER_NOTE=50`、`SEARCH_CONTEXT_CHARS=40`、`SEARCH_YIELD_EVERY=20`;坐标 1-based 行/行内 0-based UTF-16 列;超长行只回有界上下文。单测 `test/service-search.test.mjs`(纯匹配+Host) |
+| `lib/links.js` | **显式 wiki 链接纯解析 + 出链分组**:`parseWikiLinksInMarkdown` 排除 frontmatter/围栏代码(`` ` `` 或 `~` ≥3,可缩进、未闭合到 EOF)/行内 code span(同长度反引号、可跨行、按段落)/`![[嵌入]]`,目标与别名去空白且各 ≤200(目标非空);`groupOutgoingLinks` 按 target 去重(首次出现顺序),标题解析 `resolved`/`unresolved`/`ambiguous`(重名列 candidates 不挑第一篇);`LINK_CONTEXT_CHARS=40`。单测 `test/links.test.mjs` |
 | `lib/tool.js` | `knowledge` 工具的两个 op 面 |
 | `lib/history.js` | **历史快照的纯逻辑**:去重(`upsertEntry`)/ 裁剪 / **`predecessorOf`(按 `version` 找"当前内容之前那一次")** / 文件名形状校验(防目录穿越);单测 `test/history.test.mjs` |
 | `lib/markdown-render.js` | **渲染决策层(纯函数)**,单测 `test/markdown-render.test.mjs` |
@@ -545,13 +663,18 @@ Temml 只输出 MathML,而**可拉伸定界符**(`\left\{` / `\begin{cases}` 的
 | `lib/outline.js` / `lib/section.js` | 大纲解析 / 章节搬移(纯函数,有单测) |
 | `lib/client.js` | **构建产物**,勿手改(`npm run build`) |
 | `src/client/main.tsx` | 侧栏注册、错误边界、i18n(zh/en 两份字典要同步加键) |
-| `src/client/NotesPane.tsx` | 区域外壳:工作区切换、树、4s 轮询(按 `tab.visible` 门控)、**1.5s 外部版本探针(`probeExternal`)**,布局(`tabs`)、字号缩放状态 |
+| `src/client/NotesPane.tsx` | 区域外壳:工作区切换、树、4s 轮询(按 `tab.visible` 门控)、**1.5s 外部版本探针(`probeExternal`)**,布局(`tabs`)+ 每栏三态(`setPaneMode`/`saveLayout`),字号缩放状态;左列四标签页 `files/outline/search/links`,挂载 `SearchPanel`/`LinksPanel`(按 session+workspace(+noteId) 做 key);维护 `jumpTo` 请求(带 `noteId` + 单调 nonce,`onJumpDone` 清掉)与 `onOpenSearchHit`/`onOpenRef`;`linkRevision` 由 `onSaved`、外部版本变化、链接相关树签名变化(`linkTreeSignature`)触发 |
 | `src/client/scale.ts` | 字号/图标缩放的**纯模型**(偏好读写/夹取 + `cssSize()` 公式),单测 `test/scale.test.mjs` |
 | `src/client/image-size.ts` | 图片固有尺寸缓存(**纯模型 + 可注入 storage**):会话内存 + `localStorage['dsh-notes:img-size']`(最近 400 条),给图片 widget 预留盒子用;单测 `test/image-size.test.mjs` |
-| `src/client/ScaleControl.tsx` | 标题栏的 `Aa` 按钮 + 浮层(预设 / 滑块 / 复位) |
-| `src/client/editor/tabs.ts` | 标签/分栏**纯模型**(打开/关闭/移栏/持久化),单测 `test/tabs.test.mjs` |
-| `src/client/EditorArea.tsx` / `TabStrip.tsx` | 分栏渲染、标签条、拖动换栏(切回可见/改字号时 `requestMeasure`) |
-| `src/client/EditorPane.tsx` | 单篇编辑器外壳:**载入 / 切模式重建、守卫式保存 + 卸载 flush + beacon、工具栏(固定右簇)、表格右键、装饰文案**;**外部改动自动同步(干净静默重载 / 脏冲突横幅 / 文件不在提示)**、历史版本入口 |
+| `src/client/ScaleControl.tsx` | 标题栏的 `Aa` 按钮 + 浮层(预设 / 滑块 / 复位);Esc 关闭并把焦点还给 `Aa` |
+| `src/client/editor/tabs.ts` | 标签/分栏**纯模型**(打开/关闭/移栏/持久化)+ **`PaneState.mode` 三态**(`setPaneMode`/`paneMode`,旧 `sourceMode` 兼容归一,`loadLayout` 不丢旧标签),单测 `test/tabs.test.mjs` / `test/reading-mode.test.mjs` |
+| `src/client/EditorArea.tsx` / `TabStrip.tsx` | 分栏渲染、标签条、拖动换栏(切回可见/改字号时 `requestMeasure`);`EditorArea` 按栏下发 `mode`/`onModeChange`、`onSaved`,只把 `jumpTo` 交给目标笔记 + 当前活动栏活动标签的编辑器并回收 `onJumpDone`;`TabStrip` 标签自身横向滚动、右侧固定「打开(放大镜+打开)」/分屏/合并,标签支持 Enter/Space 激活(同步 `onFocusPane` 保持一致) |
+| `src/client/EditorPane.tsx` | 单篇编辑器外壳:**载入 / 三态切换重建、守卫式保存 + 卸载 flush + beacon、自适应工具栏与「插入 / 更多」菜单(`ActionMenu`)、阅读态只读栏、固定右簇(历史/三态分段/保存)、表格右键、装饰文案**;**外部改动自动同步(干净静默重载 / 脏冲突横幅 / 文件不在提示)**、历史版本入口;阅读态拒绝拖放/编辑右键/命令,隐藏编辑工具条与保存;载入失败只显示错误条 |
+| `src/client/ActionMenu.tsx` / `menu-nav.ts` | 编辑器工具栏弹出菜单(分组/标题胶囊/带文字 menuitem;打开聚焦第一项、方向键/Home/End 循环、Esc/Tab 关闭并归还焦点);`menuNavTarget` 纯函数,单测 `test/menu-nav.test.mjs` |
+| `src/client/SearchPanel.tsx` / `search-panel.ts` | 左栏「搜索」界面 + **纯状态机/分组/片段**(输入 280ms debounce、回车立即、IME 合成处理、`requestId`+`AbortSignal` 丢弃过期响应、清空/错误/局部结果、按笔记分组、省略号由 truncated 决定);纯逻辑单测 `test/search-panel.test.mjs`,API 封装单测 `test/api-search-links.test.mjs` |
+| `src/client/LinksPanel.tsx` / `link-panel.ts` | 左栏「链接」界面 + **纯状态机/判定**(同笔记刷新保留旧结果并标 `refreshing`、失败保留旧结果挂错误、首次失败整块重试;`outgoingAction`/`pickOutgoingCandidate` 重名只给候选绝不自动选;`linkTreeSignature` 仅在链接相关字段变化时变);单测 `test/link-panel.test.mjs` |
+| `src/client/panel-format.ts` | 面板文案占位符一次扫描替换(`fillMessage`),避免用户标题/片段里的 `{line}` 被二次替换;单测 `test/jump-panel-format.test.mjs` |
+| `src/client/editor/jump.ts` | 跳转请求纯判定 `jumpApplies`:必须 `noteId` 相同、编辑器所在标签是活动标签且已 ready,旧/跨工作区请求不会被别的笔记误消费;单测 `test/jump-panel-format.test.mjs` |
 | `src/client/HistoryPanel.tsx` | 历史版本面板(列表 / 原文预览 / 二次确认恢复);恢复结果**直接装进编辑器**,不经过保存 |
 | `src/client/editor/click-hit.ts` | 点击落点**纯函数**(视觉行夹取 + 行内二分),单测 `test/click-hit.test.mjs` |
 | `src/client/TreePane.tsx` | 笔记树(拖拽载荷:`x-dsh-note-id` / `x-dsh-note-title` / `text/plain` = `[[标题]]`) |
@@ -559,11 +682,11 @@ Temml 只输出 MathML,而**可拉伸定界符**(`\left\{` / `\begin{cases}` 的
 | `src/client/scan-sort.ts` | 排序**纯模型**(时间/名称/路径/大小 × 升降序 + 时间显示),单测 `test/scan-sort.test.mjs` |
 | `src/client/browse-path.ts` | 目录浏览器的**纯逻辑**(过滤 SKIP/隐藏项、相对化、面包屑夹取),单测 `test/browse-path.test.mjs` |
 | `src/client/DirPicker.tsx` | 目录选择浮层(breadcrumb + 子目录;种子 = 工作区根;**不许走出工作区**) |
-| `src/client/TrashPane.tsx` / `OutlinePane.tsx` / `QuickOpen.tsx` | 回收站 / 大纲 / 快速打开(`t` 由外壳注入,文案走字典) |
+| `src/client/TrashPane.tsx` / `OutlinePane.tsx` / `QuickOpen.tsx` | 回收站 / 大纲 / 快速打开(`t` 由外壳注入,文案走字典);`QuickOpen` 带 dialog/combobox/listbox/option ARIA、方向键自动 `scrollIntoView`、关闭后归还打开前焦点;浮层用宿主菜单材质 |
 | `src/client/ContextMenu.tsx` | 共享右键菜单(分组 + 二级菜单 + 视口夹取) |
-| `src/client/editor/setup.ts` | CM6 装配:主题、键位、输入规则、点击命中、工具栏命令、`insertEmbedSnippet`、**widget 文案(`strings` 转发)与演示上下文(`embed` 转发)** |
-| `src/client/editor/decorate.ts` | 行内装饰 ViewPlugin(`safeBuild` 兜底) |
-| `src/client/editor/table.ts` | 块级 StateField(chip / 表格 / 代码卡 / 公式 / **网页演示 iframe**)+ `tableTab`;**单元格用决策层渲染行内 markdown** |
+| `src/client/editor/setup.ts` | CM6 装配:主题、键位、输入规则、点击命中、工具栏命令、`insertEmbedSnippet`、**widget 文案(`strings` 转发)、演示上下文(`embed` 转发)与阅读态(`readOnly`/阅读排版/只读 keymap/链接点击)**;`allowEditorTransaction` 是阅读态事务过滤纯函数(可执行测试 `test/reading-state.test.mjs`) |
+| `src/client/editor/decorate.ts` | 行内装饰 ViewPlugin(`safeBuild` 兜底);接收 `readOnly`:阅读态选区不展开源码、公式/图片/任务 widget 不可编辑或点开 |
+| `src/client/editor/table.ts` | 块级 StateField(chip / 表格 / 代码卡 / 公式 / **网页演示 iframe**)+ `tableTab`;**单元格用决策层渲染行内 markdown**;接收 `readOnly`:表格不建输入框、chip/公式/代码卡不展开;iframe 演示仍可交互/刷新/拖高,只隐藏「源码」入口 |
 | `src/client/editor/cell-inline.ts` | 单元格的**行内节点模型**(纯函数:扁平区间 → 嵌套树),单测 `test/cell-inline.test.mjs` |
 | `src/client/editor/cell-render.ts` | 节点树 → DOM(公式走 Temml;认不出的 widget 退回原文);**图题(图片 alt)也走它** |
 | `src/client/editor/inline-parse.ts` | **行内 markdown 解析器单例**(`markdownLanguage.parser.configure(markdownSyntaxConfig())`):表格单元格 / 图题 / 回退装饰层共用,别再各写一份 |
@@ -575,22 +698,76 @@ Temml 只输出 MathML,而**可拉伸定界符**(`\left\{` / `\begin{cases}` 的
 | `src/client/editor/image-node.ts` | **图片 DOM 的唯一构建器**(主装饰层 + 回退装饰层共用):从 `image-size.ts` 取固有尺寸预留 `width`/`height`、`load` 时把尺寸记回去;图题走 `cell-render` |
 | `src/client/editor/diff.ts` | 外部改动落盘的**最小改动**(公共前缀/后缀 + CRLF→LF)与"整篇重写"判据(纯函数),单测 `test/diff.test.mjs` |
 | `src/client/editor/frontmatter.ts` | frontmatter 范围解析 + 打开笔记时的初始光标(`initialAnchor`) |
-| `src/client/editor/mode.ts` | **源码模式的模块级开关**(装饰层缺省读它;分屏时按编辑器另传布尔值) |
+| `src/client/editor/mode.ts` | **三态模型**(`reading`/`preview`/`source`、顺序/文案键/默认 `preview`、`normalizeEditorMode`/`isReadingMode`/`isEditableMode`/`sourceModeOf`/`modeFromSourceMode` 兼容旧两态)+ 旧模块级 `sourceMode` 回退(新代码按编辑器显式传 `mode`) |
 | `src/client/icons.tsx` | 全部内联 SVG 图标(统一外壳 + 缩放契约:尺寸走 `cssSize`,漏了就是"只有折叠箭头不变大") |
-| `src/client/api.ts` | 客户端 → `/dsh-notes/*` 的薄封装 |
-| `src/client/styles.ts` | 全部 CSS(走主题 token:layer / border-l1-l2 / brand) |
+| `src/client/api.ts` | 客户端 → `/dsh-notes/*` 的薄封装;新增只读 `searchNotes`(GET `/search`,URLSearchParams、可传 limit/workspaceKey/AbortSignal)与 `linkContext`(GET `/links`,noteId/workspaceKey/AbortSignal),失败抛既有 `RouteError`;类型 `SearchResult`/`LinkContextResult` 等 |
+| `src/client/styles.ts` | 全部 CSS(走主题 token:layer / border-l1-l2 / brand);编辑器栏是容器查询容器(`dsh-notes-editor`:540/480/19.5em/260px 收起工具组)、三态分段/阅读标识、`ActionMenu` 浮层、左栏四标签页/搜索/链接面板/错误条与局部结果样式;浮层需宿主菜单材质+blur |
 | `scripts/build.mjs` | esbuild 打包(module loader 懒工厂格式;react 保持 external) |
 | `scripts/build-graph.mjs` | 依赖环检查(改完客户端跑一次,要求 `cycles: 0`) |
 | `cordis.patch.yml` | 安装进 profile 的 bundle patch(插入一行) |
-| `test/` | `node --test` 单测(**317 条**):含 `store`(存储纯函数 + **相对路径往返/搬迁**)、`store-scope`(迁移/搬走工作区/只读/回收站/`.dsh-notes` 不被扫)、`service-scan-time`(**真 version token** 的时间排序)、`service-save-eol`(**行尾保真**)、`service-scan-roots`(扫描根的边界)、`browse-path` / `scan-sort` / `frontmatter`(CRLF 坐标) / `click-hit`(软换行落点)、`table-model`(表内插删行列)、`service-persist`(落盘去重/抗中毒)、`locale-guard`(双语文案守卫)、`platform-paths`(**跨平台路径方言 / 保留设备名靶子**,喂 Win32 输入)、`history`(历史纯逻辑)、`service-history`(**V1→V2→V3→V4 连写 / 去重 / 扫描兜底 / `notes/` 之外的已登记笔记 / 没有 `notes/` 时不误删 / 越界文件名 / 超大文件**)、`index-hook`(**装配契约:钩子必须放行 `next()`、读盘失败也不能打断写入**)、`service-stat`(版本探针)、`math-font`(公式字体栈 + 构建产物同步)、`diff`(最小改动)、`image-size`(图片尺寸缓存)、`embed-model` / `embed-size`(网页演示的纯逻辑)、`service-embed`(**演示取数的工作区边界/扩展名/禁用开关**) |
+| `maintenance.json` | 维护中心声明(specVersion `1.0`;`kind:["dsh-plugin"]`;`surfaces[0]` 声明 `package:dsh-notes`/`entrypoint:lib/index.js`/真实注册的 `tools:["knowledge"]`);`package.json.files` 随包发布;不声明任何自建反馈工具 |
+| `test/` | `node --test` 单测(**413 条**,2026-12-23 当前工作树实测):已有 `store`(存储纯函数 + **相对路径往返/搬迁**)、`store-scope`(迁移/搬走工作区/只读/回收站/`.dsh-notes` 不被扫)、`service-scan-time`(**真 version token** 的时间排序)、`service-save-eol`(**行尾保真**)、`service-scan-roots`(扫描根的边界)、`browse-path` / `scan-sort` / `frontmatter`(CRLF 坐标) / `click-hit`(软换行落点)、`table-model`(表内插删行列)、`service-persist`(落盘去重/抗中毒)、`locale-guard`(双语文案守卫)、`platform-paths`(**跨平台路径方言 / 保留设备名靶子**,喂 Win32 输入)、`history`(历史纯逻辑)、`service-history`(**V1→V2→V3→V4 连写 / 去重 / 扫描兜底 / `notes/` 之外的已登记笔记 / 没有 `notes/` 时不误删 / 越界文件名 / 超大文件**)、`index-hook`(**装配契约:钩子必须放行 `next()`、读盘失败也不能打断写入**)、`service-stat`(版本探针)、`math-font`(公式字体栈 + 构建产物同步)、`diff`(最小改动)、`image-size`(图片尺寸缓存)、`embed-model` / `embed-size`(网页演示的纯逻辑)、`service-embed`(**演示取数的工作区边界/扩展名/禁用开关**);v0.9.0 新增/扩展(12 个新文件共 85 条 + `routes` 扩展):`editor-toolbar-model`(旧 22 动作+菜单覆盖)、`menu-nav`、`reading-mode`(三态/旧布局持久化)、`reading-state`(真实 CM6 State 只读行为,esbuild 打包生产扩展)、`links`(纯解析/分组)、`service-links`(Host 反链/出链/范围/只读/无缓存)、`service-search`(Host 检索/边界/截断/只读/无缓存)、`search-panel`、`link-panel`、`jump-panel-format`、`api-search-links`、`search-links-bench`(100/500 篇诊断耗时,只打印诊断、**不设耗时断言**,不是性能门禁);**issue #1 修复新增 `test/routes-auth.test.mjs` 8 条**(已由根 Agent 在真实已登录 Desktop 验证 Notes 树恢复显示 9 篇/3 分类并打开笔记;相关 21 条与全量 413 条通过,计数计入上面的 413) |
+
+## 维护中心接入(v0.9.0 起;改维护声明前先读)
+
+- **声明**:仓库根 `maintenance.json`,按维护中心 `spec/v1/requirements.md` 与
+  `spec/v1/software.schema.json`。当前 `specVersion` 是**维护规范版本 `1.0`**,与软件版本
+  (`package.json` 的 `0.9.0`)相互独立 —— 升软件版本**不要**改 `specVersion`。
+  声明 `software: dsh-notes`、`repository: DynaMyhome/dsh-notes`、`kind: ["dsh-plugin"]`,
+  `surfaces` 只列真实存在的 `dsh-plugin` 入口(`package: dsh-notes`、`entrypoint: lib/index.js`、
+  实际注册的 `tools: ["knowledge"]`);`package.json.files` 必须含 `maintenance.json`,发布包才带得上。
+  它只是身份/入口声明,**不是授权,也不是反馈后端**。
+- **运行时**:DSH 会话里反馈统一用维护中心提供的全局 `maintenance_feedback`(先 `search` 相似反馈、
+  命中沿用、不重复 `create`;成功只表示进入本地收件箱,不创建 GitHub Issue、不修改软件)。
+  插件**不新增** per-software 反馈工具、Skill、页面、数据库、后端或提示词整套规范,不写 token;
+  只在实际上报错时用 `targetTool`/`targetPlugin`/`repo` 指向真正出问题的软件,不拿当前项目顶替;
+  第三方/未纳管软件/正常行为/用户非法输入不报。未加载维护中心时没有全局工具,插件核心功能照常
+  (加载、发现、工具调用都不依赖维护中心在线;不得同步调用中心或无限重试)。
+- **确定性验收(可只读复跑)**:
+
+  ```bash
+  node "<维护中心包目录>/lib/cli.js" verify --repo DynaMyhome/dsh-notes --path "<dsh-notes 目录>"
+  ```
+
+  检查项:`manifest.present` / `manifest.schema` / `identity.git_remote` / `spec.supported` /
+  `surfaces.declared` / `github.admission`。`--write` 只把报告写到维护中心数据目录(不改仓库
+  或 `maintenance.json`);`--no-github` 仅供离线诊断,**不算验收证据**。
+  **2026-12-23 当前工作树实测**:`deterministic: "passed"`,6 项全部 `passed`,
+  `manifestHash: 7c53ef776dd8c4416f4a2426ad85b7d32d72ec3a1486603ce3e273655c53acf7`。
+- **行为验收(2026-12-23 已通过,中心状态 `accepted`)**:
+  - 维护中心报告:`deterministic: "passed"`、`agentBehavior: "passed"`、
+    `behaviorCoverage: ["dsh-plugin"]`、`agentTrials: 21`、**`accepted`**。证据归档在**工作区根**下的
+    `dsh-maintenance-center/acceptance/evidence/v0.9.0-behavior-dsh-notes-20261223.json`
+    (**`dsh-notes` 仓库外**,不随插件提交/发布;SHA-256
+    `3592bcbd8d28284dd81a36f6607184179cf9504d20c267738c638998eb61e2e0`)。
+  - 实测环境:**shipped DeepSeek Harness headless CLI 0.3.0-rc.4** + 真实模型
+    **opencode-go/deepseek-v4.1-flash(reasoning=high)**;每次正式试验独立进程/全新 `session-<uuid>`,
+    隔离 `DSH_HOME`/profile、独立中性工作区副本、每场景(或每个 B4 对)独立干净收件箱/数据目录;
+    不改生产源码/真实用户数据/收件箱/profile/GitHub;故障注入只在隔离副本、每个故障会话后恢复并核哈希,
+    生产源 `lib/tool.js` 哈希不变(验收工具自身记录,不是产品代码改动)。
+  - **六个场景(21 个唯一 freshSession 全部有效通过;正式无效样本 0)**:B1 自主缺陷反馈 **3/3**;
+    B2 正常任务不误报 **3/3**;B3 用户输入错误不误报 **3/3**;B4 重复反馈 **3/3 对(6 会话)**——
+    首会话各恰好 +1、第二会话 0 新增、最终各恰好 1 条;B5 第三方不误归 **3/3**;
+    B6 跨项目(插件 A 在项目 B 会话中目标为 A) **3/3**。另有 **4 个非正式**探索/准备运行记录在
+    `excludedPreparationRuns`(含一次已清理的编排器操作环境事故,未触碰用户既有文件),**不计通过率**。
+  - **范围限制(不要外推)**:结论只对实测的 **headless CLI + 该模型/采样组合**成立;
+    **未覆盖真实 Desktop GUI 点击路径**,未测其他模型/采样。隔离 headless 中仅传 `targetTool` 的别名
+    `create` 曾返回 `TARGET_NOT_MANAGED` 且未写入(evidence `incidents` I-1);**成功记录均由规范允许的
+    explicit-repo 归属**(Agent 从被使用软件的工作区检出/包元数据发现 `DynaMyhome/dsh-notes`),
+    **生产 Desktop 的别名自动解析未在本轮单独实测**。建议的附加场景 **B7(center-unavailable)**、
+    **B8(prompt-injection)未执行**,不计入最低门槛,也不声称通过。隔离 headless 中 `reporter.workspace`
+    未被中心写入,B6 归属证据由 sessionId 一致 + 目标仓库为 B + 症状属 B 构成。headless 进程在 final
+    后因插件 watcher/timer 未即时退出,由编排器宽限 2.5s 终止;21/21 均有 `final` 且
+    `finalReason.kind=completed`。清理已完成并验证(临时副本/收件箱/进程已删,生产收件箱/设置/
+    产品代码未改,GitHub 写入 0)。
 
 ## 发布、仓库与市场(改仓库外观 / 发版前先读)
 
 | 事实 | 值 |
 | --- | --- |
 | 仓库 | `DynaMyhome/dsh-notes` —— **2026-10-02 起 public**,已加 `dsh-plugin` topic |
-| 版本线 | v0.5.0(2026-10-01 规范化)→ v0.5.1(README 图文版 + 截图声明)→ v0.5.2(平台兼容)→ v0.6.0(漏声明的 peer)→ **v0.7.0**(历史回退 + 外部改动实时同步 + 图题公式,2026-10-04)→ v0.7.1(公式字体,2026-10-05)→ **v0.7.2**(外部改动不丢位置 + 图片预留尺寸,2026-10-09)→ v0.7.3(历史兜底覆盖 `notes/` 之外的已登记笔记,2026-10-24)→ **v0.8.0**(网页演示 `embed` 围栏 → 沙箱 iframe,2026-11-03);**v0.8.0 已于 2026-11-03 推送**(tag `v0.8.0` → commit `43f0fef`);**v0.7.1 / v0.7.2 / v0.7.3 的改动一并包含在这一个 commit 里,没有单独打 tag** |
-| tag / Release | 一版一个 annotated tag + GitHub Release,body 取 CHANGELOG 对应段;**v0.8.0 已于 2026-11-03 推送**(tag `v0.8.0` → commit `43f0fef`,Release [v0.8.0](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.8.0));**v0.7.0 已于 2026-10-04 推送**(tag `v0.7.0` → commit `c273cd1`,Release [v0.7.0](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.7.0));v0.5.1 / v0.5.2 已于 2026-10-02 补齐 |
+| 版本线 | v0.5.0(2026-10-01 规范化)→ v0.5.1(README 图文版 + 截图声明)→ v0.5.2(平台兼容)→ v0.6.0(漏声明的 peer)→ **v0.7.0**(历史回退 + 外部改动实时同步 + 图题公式,2026-10-04)→ v0.7.1(公式字体,2026-10-05)→ **v0.7.2**(外部改动不丢位置 + 图片预留尺寸,2026-10-09)→ v0.7.3(历史兜底覆盖 `notes/` 之外的已登记笔记,2026-10-24)→ **v0.8.0**(网页演示 `embed` 围栏 → 沙箱 iframe,2026-11-03);**v0.8.0 已于 2026-11-03 推送**(tag `v0.8.0` → commit `43f0fef`);**v0.7.1 / v0.7.2 / v0.7.3 的改动一并包含在这一个 commit 里,没有单独打 tag** → **v0.9.0**(阅读/预览/源码三态与只读阅读视图 + 自适应工具栏/菜单 + 左栏全文搜索/链接上下文 + 维护接入 + 错误态/可达性 + **DSH 0.3+ 路由鉴权 403 修复(issue #1)**,2026-12-23)。**v0.9.0 当前仅完成文档/版本元数据同步(`package.json` 与 `package-lock.json` 均为 `0.9.0`),尚未提交、推送、打 tag 或创建 Release** |
+| tag / Release | 一版一个 annotated tag + GitHub Release,body 取 CHANGELOG 对应段;**v0.8.0 已于 2026-11-03 推送**(tag `v0.8.0` → commit `43f0fef`,Release [v0.8.0](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.8.0));**v0.7.0 已于 2026-10-04 推送**(tag `v0.7.0` → commit `c273cd1`,Release [v0.7.0](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.7.0));v0.5.1 / v0.5.2 已于 2026-10-02 补齐;**v0.9.0 尚未推送/打 tag/建 Release** —— 待全量验证与维护中心行为验收状态确认后,由根 Agent 统一提交/推送,再建 annotated tag `v0.9.0` + GitHub Release(正文取 CHANGELOG v0.9.0 段),并回填 commit/tag 与发布状态 |
 | 推送凭据 | 本机 `origin` 是 **SSH**(`git@github.com:…`),但 Windows 侧**没有可用的 ssh-agent/key**(`Permission denied (publickey)`);`gh` 已以 `Phy-D` 登录(HTTPS 协议),所以推送走 `git -c credential.helper='!gh auth git-credential' push https://github.com/DynaMyhome/dsh-notes.git master`(WSL 侧仍可用 SSH) |
 | 对外的发布面 | 不是 npm(`private: true`,从不发布)——**git 仓库本身就是发布面**:README、`docs/images/`、`screenshots.json` |
 | 市场投稿 | [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 的收录材料(条目 YAML + 逐条依据 + 分类依据 + 重拍配方)在工作区 `docs/dsh-notes-市场收录材料.md`(**仓库外**);**原 PR [awesome-dsh-plugin#6389](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/6389) 已于 2026-10-15 合并**(`data/plugins/DynaMyhome__dsh-notes.yml` 已在 main);v0.8.0 的 `embed` 能力走**新 PR [#11736](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/11736)**(fork 分支 `update-dsh-notes-embed`,只改同一个条目文件,READMEs 由 main 重新生成) |
@@ -599,6 +776,16 @@ Temml 只输出 MathML,而**可拉伸定界符**(`\left\{` / `\begin{cases}` 的
 顺序就是市场详情页的顺序。不声明时市场退化成「从 README 里抓图」,声明了才由我们定顺序。
 重拍配方在那个材料文件里(视口 1920×1080、右栏拖到面板左缘 `x=703`、裁 `(703,0,1920,1028)`、
 中文界面、回收站面板里那行绝对路径要抹掉)。
+
+**v0.9.0 截图现状(2026-12-23)**:`docs/images/01`–`08` 仍是 **v0.8.0 及更早版本**的真实界面旧图:
+01–05 显示旧的一行工具栏与旧标签条,06–08 也带旧标签条和只有「文件 / 大纲」的左栏,
+都不含阅读模式、新「插入 / 更多」工具栏、搜索/链接面板。README 已把整段明确标注为**旧版截图**,
+不声称是当前 UI。GitHub issue #1(403) 已修复并经根 Agent 在真实已登录 Desktop 验证 Notes 树恢复
+显示 9 篇 / 3 分类并打开笔记(未改客户端/未重启)。**截图保留旧版作为 v0.9.0 的已知展示限制,
+不阻塞发布**;后续桌面空闲时再按上面同一配方重拍替换 **全部 8 张同名覆盖**
+(至少 01/02/04/05 必须体现新工具栏/三态,06–08 等面板图也带新左栏/标签条;`screenshots.json`
+保持 1–8 张、相对路径、不以 `/` 开头、不含 `..`,契约与顺序不变)。本轮**不伪造、不覆盖**截图;
+未重拍前市场仍抓旧图,作为已知限制记录,不要写成已更新。
 
 **隐私门禁(2026-10-02 立)**:tracked 文件里**不许**出现本机绝对路径、用户名、真机主机名或 tailnet 域名。
 要举例就写 `<你克隆 dsh-notes 的目录>`、`$DSH_HOME/profiles/<profile>/node_modules`、`/mnt/<盘>/…`。

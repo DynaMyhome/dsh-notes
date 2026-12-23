@@ -13,6 +13,7 @@
  */
 
 import {
+  Annotation,
   EditorSelection,
   EditorState,
   RangeSet,
@@ -75,6 +76,38 @@ import { planBlockInsert } from './blocks'
 import { resolveImageUrl } from './media'
 import { tableBlocks, tableTab, type WidgetStrings } from './table'
 import { wrapSelectionSpec } from './selection'
+import {
+  isReadingMode,
+  isSourceMode,
+  modeFromSourceMode,
+  normalizeEditorMode,
+  type EditorMode,
+} from './mode'
+
+/**
+ * 外部写入(磁盘重载 / 历史恢复 / 冲突重载 / id 写回)的**事务标注**。
+ *
+ * 阅读态用 CM6 的 `transactionFilter` 挡一切"用户驱动"的文档改动;只有带这个标注的
+ * 事务(由 `EditorHandle.replaceFromDisk` 发出)被允许。这样 typing / paste / drop /
+ * IME / undo / 快捷键 / widget / 表格输入等任何来源的无标注 dispatch 都改不了文档,
+ * 而外部同步照常工作。`EditorState.readOnly` 只挡内置命令,挡不住我们自己代码里的
+ * `view.dispatch({changes})` —— 这层过滤是真正的兜底。
+ */
+export const externalSync = Annotation.define<boolean>()
+
+/**
+ * 阅读态事务闸门(纯判定,便于单测):
+ * - 不改文档的事务(选区、滚动、查找高亮、搜索面板 effects)→ 放行;
+ * - 改文档但带 `externalSync` 标注 → 放行(仅外部写入路径会标);
+ * - 其余改文档的事务(用户输入/命令/widget)→ 丢弃。
+ * @param reading - 是否阅读态。
+ * @param docChanged - 事务是否改文档。
+ * @param external - 是否带外部同步标注。
+ * @returns 是否放行。
+ */
+export function allowEditorTransaction(reading: boolean, docChanged: boolean, external: boolean): boolean {
+  return !reading || !docChanged || external
+}
 
 /** 行内隐藏/标记装饰。 */
 const markStrong = Decoration.mark({ class: 'dsh-cm-strong' })
@@ -274,18 +307,19 @@ class ImageWidget extends WidgetType {
   }
 }
 
-/** 任务列表复选框 widget(点一下切换源码)。 */
+/** 任务列表复选框 widget(点一下切换源码;阅读态禁用)。 */
 class TaskWidget extends WidgetType {
   constructor(
     readonly checked: boolean,
     readonly from: number,
     readonly to: number,
+    readonly readOnly: boolean = false,
   ) {
     super()
   }
 
   eq(other: TaskWidget): boolean {
-    return other.checked === this.checked && other.from === this.from && other.to === this.to
+    return other.checked === this.checked && other.from === this.from && other.to === this.to && other.readOnly === this.readOnly
   }
 
   toDOM(view: EditorView): HTMLElement {
@@ -293,10 +327,13 @@ class TaskWidget extends WidgetType {
     box.type = 'checkbox'
     box.className = 'dsh-cm-task'
     box.checked = this.checked
-    box.addEventListener('mousedown', (event) => {
-      event.preventDefault()
-      view.dispatch({ changes: { from: this.from, to: this.to, insert: this.checked ? '[ ]' : '[x]' } })
-    })
+    box.disabled = this.readOnly
+    if (!this.readOnly) {
+      box.addEventListener('mousedown', (event) => {
+        event.preventDefault()
+        view.dispatch({ changes: { from: this.from, to: this.to, insert: this.checked ? '[ ]' : '[x]' } })
+      })
+    }
     return box
   }
 
@@ -321,6 +358,8 @@ function buildDecorations(
   view: EditorView,
   documentPath: string | null,
   getKnownTitles?: () => Set<string>,
+  /** 阅读态:选区不还原源码、复选框只展示(旧构建器仅作装饰层异常时的兜底)。 */
+  readOnly: boolean = false,
 ): DecorationSet {
   const state = view.state
   // 先收集、最后统一由 `RangeSet.of(..., true)` 排序:
@@ -331,7 +370,7 @@ function buildDecorations(
   const add = (from: number, to: number, deco: Decoration): void => {
     list.push({ from, to, deco })
   }
-  const keepSource = activeLines(state)
+  const keepSource = readOnly ? new Set<number>() : activeLines(state)
   const codeRanges: Array<{ from: number; to: number }> = []
   const inlineHighlights: Array<{ from: number; to: number }> = []
   const frontmatter = frontmatterRange(state.doc)
@@ -481,7 +520,7 @@ function buildDecorations(
           add(
             node.from,
             node.to,
-            Decoration.replace({ widget: new TaskWidget(/\[[xX]\]/.test(raw), node.from, node.to) }),
+            Decoration.replace({ widget: new TaskWidget(/\[[xX]\]/.test(raw), node.from, node.to, readOnly) }),
           )
           return
         }
@@ -509,16 +548,18 @@ function safeBuild(
   sourceMode: boolean = isSourceMode(),
   /** widget 里的提示文案(图片/行内公式的 title),跟随界面语言。 */
   expandTitle?: string,
+  /** 阅读态:不按选区还原源码,图片/公式/复选框不响应点击写回。 */
+  readOnly: boolean = false,
 ): DecorationSet {
   try {
     // 装饰决策已全部交给纯决策层(lib/markdown-render.js + editor/decorate.ts):
     // 保证"测试里验证过的行为"就是"编辑器里的行为",这里不再有自己的规则。
-    return decorateFromTree(view, documentPath, getKnownTitles, sourceMode, expandTitle)
+    return decorateFromTree(view, documentPath, getKnownTitles, sourceMode, expandTitle, readOnly)
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('[dsh-notes] 新装饰层失败,回退旧构建器:', error)
     try {
-      return buildDecorations(view, documentPath, getKnownTitles)
+      return buildDecorations(view, documentPath, getKnownTitles, readOnly)
     } catch (inner) {
       // eslint-disable-next-line no-console
       console.error('[dsh-notes] 旧装饰层也失败,退化为纯源码视图:', inner)
@@ -628,18 +669,20 @@ function livePreview(
   sourceMode: boolean = isSourceMode(),
   /** widget 提示文案(图片/行内公式的 title);不传用英文兜底。 */
   expandTitle?: string,
+  /** 阅读态:同一套装饰,但选区不还原源码、widget 只读。 */
+  readOnly: boolean = false,
 ): Extension {
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet
 
       constructor(view: EditorView) {
-        this.decorations = safeBuild(view, documentPath, getKnownTitles, sourceMode, expandTitle)
+        this.decorations = safeBuild(view, documentPath, getKnownTitles, sourceMode, expandTitle, readOnly)
       }
 
       update(update: ViewUpdate): void {
         if (update.docChanged || update.selectionSet || update.viewportChanged) {
-          this.decorations = safeBuild(update.view, documentPath, getKnownTitles, sourceMode, expandTitle)
+          this.decorations = safeBuild(update.view, documentPath, getKnownTitles, sourceMode, expandTitle, readOnly)
         }
       }
     },
@@ -1069,6 +1112,38 @@ const theme = EditorView.theme({
     maxWidth: '100%',
   },
   '.dsh-cm-image-caption math': { fontSize: '1em' },
+  /* ---------------- 阅读态(只读精读) ----------------
+   * 同一套 CM6 主题,只是把正文收成更舒适的单栏阅读宽度并居中:
+   *  - 仍遵守现有宽度硬规则:`.cm-content{min-width:0;overflow-wrap:anywhere}`、
+   *    `.cm-scroller{overflow-x:hidden}`、表格外壳 `max-width:100%;overflow-x:auto`
+   *    全部原样继承 —— 正文不横滚,宽表格仍只滚自己;
+   *  - 字号仍走 `设计px × --dsh-notes-scale + --dsh-content-font-delta`,跟随字号缩放;
+   *  - 不加设置、不换主题,只调最大可读宽度 / 居中 / 行距 / 内边距;
+   *  - `max-width:min(720px,100%)` 保证窄右栏(≈300px)不会溢出,宽栏则居中留白。
+   */
+  '&.dsh-notes-reading': {
+    fontSize: 'calc(14.5px * var(--dsh-notes-scale, 1) + var(--dsh-content-font-delta, 0px))',
+  },
+  '&.dsh-notes-reading .cm-scroller': {
+    lineHeight: '1.78',
+    cursor: 'default',
+  },
+  '&.dsh-notes-reading .cm-content': {
+    maxWidth: 'min(720px, 100%)',
+    marginLeft: 'auto',
+    marginRight: 'auto',
+    padding: '26px clamp(14px, 5%, 32px) 40vh',
+    caretColor: 'transparent',
+  },
+  '&.dsh-notes-reading .cm-cursor, &.dsh-notes-reading .cm-dropCursor': { display: 'none' },
+  '&.dsh-notes-reading .dsh-cm-link, &.dsh-notes-reading .dsh-cm-wiki, &.dsh-notes-reading .dsh-cm-wiki-new': {
+    cursor: 'pointer',
+  },
+  '&.dsh-notes-reading .dsh-cm-meta-chip, &.dsh-notes-reading .dsh-cm-math-block, &.dsh-notes-reading .dsh-cm-embed-error': {
+    cursor: 'default',
+  },
+  '&.dsh-notes-reading .dsh-cm-table-wrap': { cursor: 'default' },
+  '.dsh-cm-task:disabled': { opacity: '1', cursor: 'default' },
 })
 
 /** 语法着色(代码块/行内 token)。 */
@@ -1103,9 +1178,10 @@ export interface EditorHandle {
   moveSection: (fromLine: number, toLine: number, mode: 'before' | 'after') => boolean
 }
 
-/** 创建编辑器。 */
-export function createEditor(options: {
-  parent: HTMLElement
+/** 创建编辑器/编辑器状态的配置。 */
+export interface EditorOptions {
+  /** 挂载宿主(仅 createEditor 需要;单测 createEditorState 不需要 DOM)。 */
+  parent?: HTMLElement
   doc: string
   documentPath: string | null
   onChange: () => void
@@ -1118,10 +1194,13 @@ export function createEditor(options: {
   /** 当前工作区已知的笔记标题(双链能不能对上)。 */
   getKnownTitles?: () => Set<string>
   /**
-   * 这个编辑器是不是源码模式(默认跟随模块级开关)。
-   *
-   * 按编辑器传入是为了分屏:左右两栏可以一栏预览、一栏源码。切模式仍然靠**重建编辑器**
-   * (装饰插件与块级 StateField 都在扩展里,建好就定了),所以这里是个布尔值。
+   * 这个编辑器的三态模式(阅读/预览/源码)。**按编辑器传入**:分屏时左右两栏各自独立;
+   * 切模式仍然靠**重建编辑器**(装饰插件与块级 StateField 都在扩展里,建好就定了)。
+   */
+  mode?: EditorMode
+  /**
+   * 旧的两态参数(仅在没有 `mode` 时作为回退;新代码传 `mode`)。
+   * @deprecated use `mode`
    */
   sourceMode?: boolean
   /**
@@ -1140,9 +1219,91 @@ export function createEditor(options: {
    */
   sessionId?: string
   workspaceKey?: string | null
-}): EditorHandle {
-  const sourceMode = options.sourceMode ?? isSourceMode()
-  const state = EditorState.create({
+}
+
+/**
+ * 构建编辑器的 `EditorState`(不含 DOM)。
+ *
+ * 拆出来是为了让"阅读态真正挡得住用户编辑事务"能在 Node 里用**真实的生产扩展**
+ * 做可执行测试(`test/reading-state.test.mjs` 用 esbuild 打包后直接调用);`createEditor`
+ * 仍然走同一条装配,不是测试专用副本。
+ * @param options - 见 {@link EditorOptions}。
+ * @returns 编辑器状态。
+ */
+export function createEditorState(options: EditorOptions): EditorState {
+  // 三态:显式 `mode` 优先;旧调用方只给 `sourceMode` 时按旧两态映射;都没有跟模块级回退。
+  const mode: EditorMode =
+    options.mode !== undefined
+      ? normalizeEditorMode(options.mode)
+      : options.sourceMode !== undefined
+        ? modeFromSourceMode(options.sourceMode)
+        : isSourceMode()
+          ? 'source'
+          : 'preview'
+  const sourceMode = mode === 'source'
+  const reading = isReadingMode(mode)
+  const embedContext =
+    options.sessionId === undefined || options.sessionId === ''
+      ? undefined
+      : {
+          sessionId: options.sessionId,
+          workspaceKey: options.workspaceKey ?? null,
+          documentPath: options.documentPath,
+        }
+  const previewExtension = livePreview(options.documentPath, options.getKnownTitles, sourceMode, options.strings?.chipExpand, reading)
+  const blocksExtension = tableBlocks(sourceMode, options.strings, options.getKnownTitles, embedContext, reading)
+  const listener = EditorView.updateListener.of((update) => {
+    if (update.docChanged) options.onChange()
+    if (update.selectionSet && options.onSelection !== undefined) {
+      options.onSelection(update.state.doc.lineAt(update.state.selection.main.head).number)
+    }
+  })
+
+  if (reading) {
+    // 阅读态:同一份文档、同一套预览装饰/块级 widget,但
+    //  1. `EditorState.readOnly` → CM6 内置输入/粘贴/拖放直接拒绝,搜索面板自动隐藏替换;
+    //  2. `EditorView.editable(false)` → contentDOM 的 contenteditable=false(不是可写编辑器);
+    //  3. `transactionFilter` → 任何无外部标注的改文档事务一律丢弃(兜住命令/widget/直接 dispatch);
+    //  4. 不装 history / closeBrackets / autocompletion / 编辑类 keymap → 根本没有那些入口;
+    //  5. 只保留搜索(Ctrl/Cmd+F 与 find next/prev)、保存已有未落盘编辑、wiki/外链点击。
+    return EditorState.create({
+      doc: options.doc,
+      extensions: [
+        drawSelection(),
+        EditorView.lineWrapping,
+        markdown({ base: markdownLanguage, addKeymap: false, extensions: [markdownSyntaxConfig()] }),
+        syntaxHighlighting(highlight),
+        search({ top: true }),
+        previewExtension,
+        blocksExtension,
+        theme,
+        EditorState.readOnly.of(true),
+        EditorView.editable.of(false),
+        EditorView.editorAttributes.of({ class: 'dsh-notes-reading' }),
+        // contenteditable=false 的 div 默认 tabIndex=-1,点击不聚焦 → Mod-f/大纲跳转/键盘滚动
+        // (以及未来任何需要焦点的只读快捷键)收不到 keydown。显式给 tabindex=0:
+        // 仍不可写,但可聚焦;CM6 同时会按 readOnly 写 aria-readonly="true"。
+        EditorView.contentAttributes.of({ tabindex: '0' }),
+        EditorState.transactionFilter.of((transaction) =>
+          allowEditorTransaction(true, transaction.docChanged, transaction.annotation(externalSync) === true) ? transaction : [],
+        ),
+        // 只保留"点击链接跳转":wiki 链接 + 阅读态的外部 http(s)/mailto 链接。
+        // (粘贴/拖入图片的上传回调**不注册**:阅读态连资产写入都不触发。)
+        EditorView.domEventHandlers({
+          mousedown: (event, view) => handleLinkMousedown(event, view, options.onWikiLink, true),
+        }),
+        keymap.of([
+          { key: 'Mod-s', preventDefault: true, run: () => (options.onSave(), true) },
+          { key: 'Mod-f', preventDefault: true, run: openSearchPanel },
+          // searchKeymap 里全是查找/选择(不改文档);replace 由 readOnly 的 SearchPanel 隐藏。
+          ...searchKeymap,
+        ]),
+        listener,
+      ],
+    })
+  }
+
+  return EditorState.create({
     doc: options.doc,
     extensions: [
       history(),
@@ -1187,23 +1348,12 @@ export function createEditor(options: {
       markdown({ base: markdownLanguage, addKeymap: false, extensions: [markdownSyntaxConfig()] }),
       syntaxHighlighting(highlight),
       search({ top: true }),
-      livePreview(options.documentPath, options.getKnownTitles, sourceMode, options.strings?.chipExpand),
+      previewExtension,
       // 块级装饰必须来自 StateField(CM6 禁止插件提供跨行替换):真表格 + 单元格交互。
       // knownTitles 一并转发 —— 单元格里的 `[[双链]]` 要与正文用**同一份**标题表,
       // 否则同一篇笔记在正文里是蓝色、在表格里却是"不存在"的样式。
       // `embed` 上下文决定 `embed` 围栏能不能变成网页演示(没有会话就不处理)。
-      tableBlocks(
-        sourceMode,
-        options.strings,
-        options.getKnownTitles,
-        options.sessionId === undefined || options.sessionId === ''
-          ? undefined
-          : {
-              sessionId: options.sessionId,
-              workspaceKey: options.workspaceKey ?? null,
-              documentPath: options.documentPath,
-            },
-      ),
+      blocksExtension,
       // 点**内容区之外**的空白(下方留白 / 右侧留白)→ 光标落文末并聚焦(Obsidian 手感)。
       //
       // 教训一:内容区**之内**的落点判定一律交回 CM6 自己 —— 曾经在这里推算 y 再
@@ -1229,34 +1379,7 @@ export function createEditor(options: {
           for (const file of files) options.onImageFile?.(file)
           return true
         },
-        mousedown: (event, view) => {
-          if (options.onWikiLink === undefined) return false
-          const position = view.posAtCoords({ x: event.clientX, y: event.clientY })
-          if (position === null) return false
-          const line = view.state.doc.lineAt(position)
-          const offset = position - line.from
-          const re = /\[\[([^\]\n|]{1,200})(\|[^\]\n]{0,200})?\]\]/g
-          let match: RegExpExecArray | null
-          while ((match = re.exec(line.text)) !== null) {
-            if (offset >= match.index && offset <= match.index + match[0].length) {
-              // **判定范围就是这几个字**:`posAtCoords` 会把"点在行右侧空白"夹到行末,
-              // 于是行末的 `[[链接]]` 也被点中(用户实测"点旁边也会跳")。
-              // 这里再用字形坐标复核一次:指针必须落在这段链接的左右边界之内。
-              try {
-                const start = view.coordsAtPos(line.from + match.index)
-                const end = view.coordsAtPos(line.from + match.index + match[0].length)
-                if (event.clientX < start.left - 2 || event.clientX > end.right + 2) return false
-                if (event.clientY < start.top - 4 || event.clientY > end.bottom + 4) return false
-              } catch {
-                return false
-              }
-              event.preventDefault()
-              options.onWikiLink(match[1].trim())
-              return true
-            }
-          }
-          return false
-        },
+        mousedown: (event, view) => handleLinkMousedown(event, view, options.onWikiLink, false),
       }),
       keymap.of([
         // 补全弹层开着时,Tab 就是"选中它"(CM6 默认只绑 Enter;放到最前面才不会被
@@ -1296,14 +1419,75 @@ export function createEditor(options: {
         ...defaultKeymap,
         ...historyKeymap,
       ]),
-      EditorView.updateListener.of((update) => {
-        if (update.docChanged) options.onChange()
-        if (update.selectionSet && options.onSelection !== undefined) {
-          options.onSelection(update.state.doc.lineAt(update.state.selection.main.head).number)
-        }
-      }),
+      listener,
     ],
   })
+}
+
+/**
+ * 点击命中链接(wiki / 外部)的统一判定。
+ *
+ * wiki 链接在预览里也保留(与旧行为一致);外部链接的点击只在 `reading=true` 时启用,
+ * 不改预览/源码里点进链接文字是"落光标"的既有手感。命中判定都要求指针落在字形边界内
+ * (`posAtCoords` 会把行右侧空白夹到行末,不复核会"点旁边也跳")。
+ * @param event - mousedown。
+ * @param view - 编辑器视图。
+ * @param onWikiLink - wiki 链接回调(没有就不处理 wiki)。
+ * @param reading - 是否阅读态(允许点外部链接)。
+ * @returns 是否消费了这次点击。
+ */
+function handleLinkMousedown(
+  event: MouseEvent,
+  view: EditorView,
+  onWikiLink: ((title: string) => void) | undefined,
+  reading: boolean,
+): boolean {
+  const position = view.posAtCoords({ x: event.clientX, y: event.clientY })
+  if (position === null) return false
+  const line = view.state.doc.lineAt(position)
+  const offset = position - line.from
+  if (onWikiLink !== undefined) {
+    const re = /\[\[([^\]\n|]{1,200})(\|[^\]\n]{0,200})?\]\]/g
+    let match: RegExpExecArray | null
+    while ((match = re.exec(line.text)) !== null) {
+      if (offset < match.index || offset > match.index + match[0].length) continue
+      try {
+        const start = view.coordsAtPos(line.from + match.index)
+        const end = view.coordsAtPos(line.from + match.index + match[0].length)
+        if (event.clientX < start.left - 2 || event.clientX > end.right + 2) continue
+        if (event.clientY < start.top - 4 || event.clientY > end.bottom + 4) continue
+      } catch {
+        continue
+      }
+      event.preventDefault()
+      onWikiLink(match[1].trim())
+      return true
+    }
+  }
+  if (!reading) return false
+  // 阅读态的外部链接:只认显式 http(s)/mailto,新标签打开(noopener/noreferrer)。
+  const re = /\[([^\]\n]{1,300})\]\((https?:\/\/[^)\s]+|mailto:[^)\s]+)(?:\s+"[^"]*")?\)/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(line.text)) !== null) {
+    if (offset < match.index || offset > match.index + match[0].length) continue
+    try {
+      const start = view.coordsAtPos(line.from + match.index)
+      const end = view.coordsAtPos(line.from + match.index + match[0].length)
+      if (event.clientX < start.left - 2 || event.clientX > end.right + 2) continue
+      if (event.clientY < start.top - 4 || event.clientY > end.bottom + 4) continue
+    } catch {
+      continue
+    }
+    event.preventDefault()
+    window.open(match[2], '_blank', 'noopener,noreferrer')
+    return true
+  }
+  return false
+}
+
+/** 创建编辑器(挂到 DOM,返回句柄)。 */
+export function createEditor(options: EditorOptions & { parent: HTMLElement }): EditorHandle {
+  const state = createEditorState(options)
   const view = new EditorView({ state, parent: options.parent })
 
   /**
@@ -1503,13 +1687,15 @@ export function createEditor(options: {
             view.state.doc.line(Math.max(1, Math.min(view.state.doc.lines, anchorLine))).from,
             { y: 'start', yMargin: -offset },
           ),
+          // 外部/磁盘写入:阅读态的 transactionFilter 只放行带这个标注的文档改动。
+          annotations: externalSync.of(true),
         })
         return
       }
 
       // 非整篇重写:选区交给 CM6 自己按同一处改动映射(它比"写回旧偏移"准)
       const mapped = snapshot.map(changeSet)
-      view.dispatch({ changes: spec, effects: mapped === undefined ? [] : [mapped] })
+      view.dispatch({ changes: spec, effects: mapped === undefined ? [] : [mapped], annotations: externalSync.of(true) })
     },
     focus: () => view.focus(),
     destroy: () => {
@@ -1518,6 +1704,8 @@ export function createEditor(options: {
     },
     getDoc: () => view.state.doc.toString(),
     moveSection: (fromLine: number, toLine: number, mode: 'before' | 'after') => {
+      // 章节搬移是用户编辑;阅读态不做(即便被别处调用也不改文档/不置 dirty)。
+      if (state.readOnly) return false
       const result = moveSectionText(view.state.doc.toString(), fromLine, toLine, mode)
       if (result === null) return false
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: result.text } })

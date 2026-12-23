@@ -30,6 +30,8 @@ import {
   restoreTrash,
   trashNote,
   type FileScan,
+  type NoteRef,
+  type SearchMatch,
   type TrashEntry,
   type Tree,
   type TreeNote,
@@ -37,16 +39,19 @@ import {
   type TreeUnfiled,
 } from './api'
 import { EditorArea } from './EditorArea'
-import { setSourceMode as applySourceMode } from './editor/mode'
+import type { EditorMode } from './editor/mode'
+import type { JumpRequest } from './editor/jump'
 import {
   activateTab,
   emptyLayout,
+  findTab,
   loadLayout,
   migrateLayout,
   moveTab,
   openTab,
   pruneTabsForWorkspace,
   saveLayout,
+  setPaneMode,
   tabKeyOf,
   type LayoutState,
   type NoteTab,
@@ -61,6 +66,9 @@ import {
 } from './icons'
 import { OutlinePane, type OutlineItem } from './OutlinePane'
 import { QuickOpen } from './QuickOpen'
+import { SearchPanel } from './SearchPanel'
+import { LinksPanel, type LinkEmptyReason } from './LinksPanel'
+import { linkTreeSignature } from './link-panel'
 import { ScaleControl } from './ScaleControl'
 import { readScale, scaleVars, writeScale } from './scale'
 import { CandidatesPanel } from './CandidatesPanel'
@@ -114,6 +122,17 @@ export interface NotesPaneProps {
 /** 新建输入条的两种模式。 */
 type ComposeMode = 'note' | 'collection'
 
+/** 左栏的四个标签页(文件 / 大纲 / 搜索 / 链接)。 */
+type PanelTab = 'files' | 'outline' | 'search' | 'links'
+
+/** 左栏标签页顺序与文案键(四个入口一直可见,窄栏由 CSS 自动换行). */
+const PANEL_TABS: readonly { id: PanelTab; key: string }[] = [
+  { id: 'files', key: 'panel.files' },
+  { id: 'outline', key: 'panel.outline' },
+  { id: 'search', key: 'panel.search' },
+  { id: 'links', key: 'panel.links' },
+]
+
 /**
  * 笔记区域外壳。
  * @param props - 槽位组合 props。
@@ -144,8 +163,6 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([])
   const [wsMenu, setWsMenu] = useState(false)
   const [wsDraft, setWsDraft] = useState('')
-  /** 每栏的源码/预览模式:分屏时左边预览、右边源码是常态,所以按栏存。 */
-  const [sourceModeByPane, setSourceModeByPane] = useState<Record<'p1' | 'p2', boolean>>({ p1: false, p2: false })
   /** 「这个工作区还没有笔记根」卡片:本会话内忽略(不写盘)。 */
   const [missingDismissed, setMissingDismissed] = useState(false)
   const [dirDraft, setDirDraft] = useState('')
@@ -194,6 +211,8 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
    * 1.5s 一次 setState 会让整个笔记区白重渲染一遍。
    */
   const [externalVersions, setExternalVersions] = useState<Record<string, string | null>>({})
+  /** 链接面板的刷新信号(保存成功 / 外部版本变化 / 树刷新都会 +1)。 */
+  const [linkRevision, setLinkRevision] = useState(0)
   /**
    * 「打开历史面板」的信号(树右键 →「历史版本…」)。
    *
@@ -212,6 +231,8 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
    * 那会和 `refresh` 一样把定时器每次渲染重建(踩过的坑,见下面的 `refreshRef`)。
    */
   const visibleRef = useRef(visible)
+  /** 上一次看到的 externalVersions(只有真的变化才触发链接面板刷新,首次挂载不触发)。 */
+  const externalVersionsSeenRef = useRef(externalVersions)
 
   // 键盘手势读的是"最新值",用镜像而不是依赖(否则每渲染都要重挂监听)
   useEffect(() => {
@@ -226,6 +247,21 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
     (next: LayoutState) => {
       setLayoutState(next)
       saveLayout(layoutKey, next)
+    },
+    [layoutKey],
+  )
+  /**
+   * 切某一栏的三态(阅读/预览/源码):写进布局(逐栏独立、随布局持久化,切工作区各用各的)。
+   * 与标签/分栏操作走同一个 `saveLayout` 位置;不改标签、不重读磁盘。
+   */
+  const changePaneMode = useCallback(
+    (id: 'p1' | 'p2', mode: EditorMode) => {
+      setLayoutState((current) => {
+        const next = setPaneMode(current, id, mode)
+        if (next === current) return current
+        saveLayout(layoutKey, next)
+        return next
+      })
     },
     [layoutKey],
   )
@@ -272,6 +308,9 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
 
   const openNote = useCallback(
     (note: TreeNote, mode: 'reuse' | 'tab' | 'split' = 'reuse', ref?: TreeRef, pane?: 'p1' | 'p2') => {
+      // 打开/切换笔记:上一次还没被消费的跳转请求立刻作废。搜索/链接的跳转会在
+      // openNote 之后紧接着 requestJump 一条指向新目标的新请求。
+      setJump(null)
       const tab: NoteTab = {
         key: tabKeyOf(layoutKey, note.id),
         workspaceKey: ref?.workspaceKey ?? layoutKey,
@@ -282,9 +321,18 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
         ...(ref === undefined ? {} : { ref: true as const }),
       }
       const targetPane = pane ?? (mode === 'split' ? 'p2' : activePane)
+      // openTab 看到"这篇在别的栏已经开着"时会去激活那边的标签(而不是在目标栏再开一份)。
+      // 活动栏要跟着它真正落到的位置走,否则工具栏/链接面板会盯着错的栏。
+      const existingTab = findTab(layoutRef.current, tab.key)
+      const resultPane: 'p1' | 'p2' =
+        existingTab !== null
+          ? mode === 'split' && existingTab.pane.id !== 'p2'
+            ? 'p2'
+            : existingTab.pane.id
+          : targetPane
       // 同一个标签换到**另一篇笔记**(点 `[[链接]]` 跳转等)→ 记住从哪来:
       // 新那篇什么都没编辑,撤销就该回到上一篇。
-      if (mode === 'reuse' && ref === undefined) {
+      if (mode === 'reuse' && ref === undefined && existingTab === null) {
         const current = layoutRef.current.panes.find((item) => item.id === targetPane)
         const open = current?.tabs.find((item) => item.key === current.active)
         if (open !== undefined && open.noteId !== note.id) {
@@ -309,7 +357,7 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
         saveLayout(layoutKey, next)
         return next
       })
-      setActivePane(targetPane)
+      setActivePane(resultPane)
     },
     [activePane, layoutKey],
   )
@@ -405,14 +453,59 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
   const [composeParent, setComposeParent] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
-  /** 左列的两个标签页:文件树 / 大纲(Typora 的两个侧栏页)。 */
-  const [panelTab, setPanelTab] = useState<'files' | 'outline'>('files')
+  /** 左列的四个标签页:文件树 / 大纲 / 搜索 / 链接(同一左栏内,不新增栏位)。 */
+  const [panelTab, setPanelTab] = useState<PanelTab>('files')
   /** 当前笔记的标题树(由编辑器回传)。 */
   const [outline, setOutline] = useState<OutlineItem[]>([])
   /** 光标行(大纲高亮当前小节)。 */
   const [cursorLine, setCursorLine] = useState<number | null>(null)
-  /** 大纲跳转请求(nonce 变化触发一次)。 */
-  const [jump, setJump] = useState<{ line: number; nonce: number }>({ line: 1, nonce: 0 })
+  /** 待执行的跳转请求(大纲 / 搜索命中 / 链接共用;带目标 noteId,消费后由 onJumpDone 清掉)。 */
+  const [jump, setJump] = useState<JumpRequest | null>(null)
+  /** 跳转 nonce 的单调计数器(即使请求被清掉也绝不回退/复用旧 nonce)。 */
+  const jumpSeqRef = useRef(0)
+  const requestJump = useCallback((line: number, noteId: string | null): void => {
+    if (noteId === null || noteId === '') return
+    const safeLine = Number.isFinite(line) ? Math.max(1, Math.floor(line)) : 1
+    jumpSeqRef.current += 1
+    setJump({ line: safeLine, nonce: jumpSeqRef.current, noteId })
+  }, [])
+  const onJumpDone = useCallback((nonce: number): void => {
+    setJump((current) => (current !== null && current.nonce === nonce ? null : current))
+  }, [])
+  const bumpLinkRevision = useCallback((): void => {
+    setLinkRevision((value) => value + 1)
+  }, [])
+  /**
+   * 搜索/链接把后端返回的引用变成可打开的笔记:优先用当前树里的那条(路径/标题最新),
+   * 树里一时找不到时按后端给的工作区相对路径兜底(后端只返回已登记笔记)。
+   */
+  const noteFromRef = useCallback((ref: NoteRef): TreeNote => {
+    const found = treeRef.current?.notes.find((note) => note.id === ref.noteId)
+    if (found !== undefined) return found
+    return {
+      id: ref.noteId,
+      title: ref.title,
+      path: ref.path,
+      relPath: ref.relPath,
+      collectionId: null,
+      pinned: false,
+    }
+  }, [])
+  /** 打开引用目标(`line` 给了就在打开后跳到该行;搜索命中与反链用)。 */
+  const openRef = useCallback(
+    (ref: NoteRef, line?: number): void => {
+      openNote(noteFromRef(ref), 'reuse')
+      if (line !== undefined && Number.isFinite(line) && line >= 1) requestJump(line, ref.noteId)
+    },
+    [noteFromRef, openNote, requestJump],
+  )
+  /** 搜索命中:打开对应笔记并在当前活动栏跳到命中行。 */
+  const onOpenSearchHit = useCallback(
+    (hit: SearchMatch): void => {
+      openRef({ noteId: hit.noteId, title: hit.title, path: hit.path, relPath: hit.relPath }, hit.line)
+    },
+    [openRef],
+  )
   /** 快速打开(Ctrl/Cmd+P、Ctrl/Cmd+K;仅当焦点在笔记区域内)。 */
   const [quickOpen, setQuickOpen] = useState(false)
 
@@ -482,10 +575,17 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
       if (!force && treeRef.current === null) setLoading(true)
       try {
         const next = await fetchTree(sessionId, force)
+        const previousTree = treeRef.current
         treeRef.current = next
         setTree(next)
         setError(null)
         syncLayout(next)
+        // 只在**链接相关**的树内容变化时让「链接」面板重取(见 linkTreeSignature):
+        // 已登记笔记新增/移除/改名/移动。4s 树轮询(以及 focus/切回可见的对账)在
+        // 内容没变时拿到的新对象签名相同,不 bump —— 否则面板可见时每 4s 就要
+        // 重扫一次全库(500 篇约 0.28s)。正文保存与打开标签的外部版本变化由另外
+        // 两个信号(onSaved / externalVersions)触发,不依赖这里。
+        if (linkTreeSignature(previousTree) !== linkTreeSignature(next)) bumpLinkRevision()
         const pending = pendingOpenRef.current
         if (pending !== null) {
           const created = next.notes.find((note) => note.id === pending)
@@ -506,7 +606,7 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
     // "layoutReady 还是 false"那一帧的旧闭包(它每次都直接 `return current`)→ 改名后
     // 标签标题/路径永不更新、自动保存打到不存在的文件(实测 Host 报 NOT_FOUND)。
     // 轮询/可见性/focus 那些监听仍然走 `refreshRef.current`,所以重建回调不会重建定时器。
-    [openNote, sessionId, syncLayout],
+    [bumpLinkRevision, openNote, sessionId, syncLayout],
   )
 
   /** 把扫描报告拼成一句人话 —— 「重新扫描」按钮到底干了什么,回显给用户。 */
@@ -578,6 +678,15 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
   useEffect(() => {
     probeRef.current = probeExternal
   }, [probeExternal])
+
+  // 外部版本探针只在**版本真的变了**时才替换 externalVersions(见 probeExternal 的
+  // shallow-compare),这里据此让链接面板尽快跟上当前打开笔记的磁盘变化。
+  // 首次挂载时引用相同 → 不触发(组件自己的挂载请求已经在跑了)。
+  useEffect(() => {
+    if (externalVersionsSeenRef.current === externalVersions) return
+    externalVersionsSeenRef.current = externalVersions
+    bumpLinkRevision()
+  }, [bumpLinkRevision, externalVersions])
 
   // 首次取树:等工作区解析完再拉(只做一次;见上面 `wsReady` 的注释)。
   // 依赖 `sessionId` 是为了换会话后重新取一次树 —— 那时 `wsReady` 会被上面的
@@ -810,6 +919,8 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
       setWsMenu(false)
       setMissingDismissed(false)
       setDirDraft('')
+      // 旧工作区的跳转请求立刻作废(新工作区不继承旧的待跳行)。
+      setJump(null)
       // 不在这里清空调布局:每个工作区有自己的标签布局(layoutKey 变化时由 effect 载入),
       // 切回来时应该看到原来的标签,而不是被清空。
       setFilesScan(null)
@@ -1271,6 +1382,22 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
     [run, t],
   )
 
+  /**
+   * 「链接」面板跟随的对象 = 当前活动栏(p1/p2)当前活动标签对应的**已登记**笔记。
+   * 树还没到 / 还是上一个工作区的树时先显示载入态,绝不拿旧工作区的笔记去请求。
+   */
+  const treeUsable = tree !== null && (workspaceKey === null || tree.workspace.key === workspaceKey)
+  let linkNoteId: string | null = null
+  let linkEmpty: LinkEmptyReason | null = null
+  let linkWaiting = false
+  if (activeTab === null) linkEmpty = 'noNote'
+  else if (activeTab.ref === true) linkEmpty = 'ref'
+  else if (!wsReady || tree === null || !treeUsable) linkWaiting = true
+  else if (!tree.notes.some((note) => note.id === activeTab.noteId)) linkEmpty = 'unregistered'
+  else linkNoteId = activeTab.noteId
+  const linkTitle = activeTab?.title ?? ''
+  const linkRelPath = activeTab === null ? '' : relPathOf(activeTab)
+
   const toggleLabel = treeOpen ? t('tree.collapse') : t('tree.expand')
 
   // 动作区属于**笔记树这一列**(不是区域顶栏):新建笔记 / 新建分类 / 重扫 / 收起。
@@ -1428,7 +1555,9 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
           {sessionId === ''
             ? t('status.noSession')
             : tree === null
-              ? t('tree.loading')
+              ? loading
+                ? t('tree.loading')
+                : t('tree.error')
               : t('tree.summary')
                   .replace('{n}', String(tree.stats.notes))
                   .replace('{c}', String(tree.stats.collections))}
@@ -1482,25 +1611,20 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
           <>
             <aside className="dsh-notes-tree" style={{ width: `${treeWidth}px` }}>
               <div className="dsh-notes-column">
-                <div className="dsh-notes-panel-tabs" role="tablist">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={panelTab === 'files'}
-                    className={`dsh-notes-panel-tab${panelTab === 'files' ? ' dsh-notes-panel-tab-on' : ''}`}
-                    onClick={() => setPanelTab('files')}
-                  >
-                    {t('panel.files')}
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={panelTab === 'outline'}
-                    className={`dsh-notes-panel-tab${panelTab === 'outline' ? ' dsh-notes-panel-tab-on' : ''}`}
-                    onClick={() => setPanelTab('outline')}
-                  >
-                    {t('panel.outline')}
-                  </button>
+                <div className="dsh-notes-panel-tabs" role="tablist" aria-label={t('panel.tabs')}>
+                  {PANEL_TABS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={panelTab === item.id}
+                      className={`dsh-notes-panel-tab${panelTab === item.id ? ' dsh-notes-panel-tab-on' : ''}`}
+                      title={t(item.key)}
+                      onClick={() => setPanelTab(item.id)}
+                    >
+                      {t(item.key)}
+                    </button>
+                  ))}
                   {panelTab === 'outline' && outline.length > 0 ? (
                     <span className="dsh-notes-count">{outline.length}</span>
                   ) : null}
@@ -1585,15 +1709,40 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
                     onRegisterPath={onRegisterPath}
                     onDismissError={() => setError(null)}
                   />
-                ) : (
+                ) : panelTab === 'outline' ? (
                   <OutlinePane
                     t={t}
                     items={outline}
                     activeLine={cursorLine}
-                    onJump={(line) => setJump({ line, nonce: jump.nonce + 1 })}
+                    onJump={(line) => requestJump(line, activeTab?.noteId ?? null)}
                     onMove={(fromLine, toLine, mode) =>
                       setOutlineMove({ fromLine, toLine, mode, nonce: (outlineMove?.nonce ?? 0) + 1 })
                     }
+                  />
+                ) : panelTab === 'search' ? (
+                  <SearchPanel
+                    key={`search:${sessionId}:${workspaceKey ?? 'session'}`}
+                    t={t}
+                    sessionId={sessionId}
+                    workspaceKey={workspaceKey}
+                    onOpenHit={onOpenSearchHit}
+                  />
+                ) : (
+                  <LinksPanel
+                    key={`links:${sessionId}:${workspaceKey ?? 'session'}:${
+                      linkNoteId ?? `empty:${linkEmpty ?? 'waiting'}`
+                    }`}
+                    t={t}
+                    sessionId={sessionId}
+                    workspaceKey={workspaceKey}
+                    noteId={linkNoteId}
+                    noteTitle={linkTitle}
+                    noteRelPath={linkRelPath}
+                    waiting={linkWaiting}
+                    emptyReason={linkEmpty}
+                    revision={linkRevision}
+                    visible={visible}
+                    onOpenRef={openRef}
                   />
                 )}
               </div>
@@ -1670,6 +1819,7 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
             onOutline={setOutline}
             onCursorLine={setCursorLine}
             jumpTo={jump}
+            onJumpDone={onJumpDone}
             outlineMove={outlineMove}
             measureNonce={measureNonce}
             externalVersions={externalVersions}
@@ -1719,15 +1869,8 @@ export function NotesPane(props: NotesPaneProps): React.ReactElement {
               setQuickOpenPane(pane)
               setQuickOpen(true)
             }}
-            sourceModeByPane={sourceModeByPane}
-            onToggleSourceMode={(id) =>
-              setSourceModeByPane((current) => {
-                const next = { ...current, [id]: !current[id] }
-                // 顺带更新模块级开关:仍读单例的回退路径(旧装饰构建器等)也跟着这一栏
-                applySourceMode(next[id])
-                return next
-              })
-            }
+            onPaneMode={changePaneMode}
+            onSaved={bumpLinkRevision}
           />
         </section>
       </div>

@@ -456,3 +456,13 @@ export function IconEmbed(props: IconProps): React.ReactElement {
     </Svg>
   )
 }
+
+/** 搜索 / 快速打开(放大镜)。 */
+export function IconSearch(props: IconProps): React.ReactElement {
+  return (
+    <Svg {...props}>
+      <circle cx="7" cy="7" r="4.2" />
+      <path d="m10.2 10.2 3 3" />
+    </Svg>
+  )
+}

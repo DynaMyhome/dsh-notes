@@ -1,8 +1,12 @@
 # dsh-notes
 
-**DSH 笔记工作区**:右侧栏一个独立的「笔记」区域 —— 内部左侧是可收起的笔记树,右侧是 Markdown 编辑器。
-笔记就是**普通 `.md` 文件**(带一行 `dsh-note-id` frontmatter),索引只是一层**薄映射**;
-旧库无需迁移,Obsidian 照常打开。
+**DSH 笔记工作区**:右侧栏一个独立的「笔记」区域 —— 内部左侧是可收起的笔记树
+(**文件 / 大纲 / 搜索 / 链接**四个标签页),右侧是 Markdown 编辑器(每栏可在
+**阅读 / 预览 / 源码**三态间切换)。笔记就是**普通 `.md` 文件**(带一行 `dsh-note-id` frontmatter),
+索引只是一层**薄映射**;旧库无需迁移,Obsidian 照常打开。
+
+v0.9.0 起,编辑器工具栏按栏宽自适应(高频动作直接露出,其余归入带文字的「插入 / 更多」菜单);
+左栏新增**跨已登记笔记的字面全文搜索**与**当前笔记的反向链接 / 出链上下文**,并接入统一维护中心。
 
 ```
 ┌───────────────┬──────────────────────────┬──────────────────────────────┐
@@ -24,33 +28,52 @@
 
 ## 界面预览
 
-下面 7 张图依次对应本 README 的功能段落(区域全貌见页首那张)。截图取自本机运行的 DSH(**中文界面**),
-示例笔记是一套虚构的「星图 Aster」知识库 —— 图里出现的都是真实界面,没有手绘 mockup。
+下面 7 张图依次对应本 README 的功能段落(区域全貌见页首那张)。**它们是 v0.8.0 及更早版本**
+在真实运行的 DSH(**中文界面**)里拍的**旧版截图** —— 图里是真实界面、没有手绘 mockup,但**仍显示
+旧的一行工具栏、旧标签条(右侧还是裸「＋」)与只有「文件 / 大纲」的左栏,不包含 v0.9.0 的
+阅读模式、新工具栏「插入 / 更多」、搜索与链接面板**。功能段落按当前实现描述;下面 8 张旧版截图
+(含页首)当前保留为 **v0.9.0 的已知展示限制**,后续桌面空闲时再在真实运行环境重拍替换(不阻塞发布);
+`screenshots.json` 的路径与市场契约不变。
 
-### 预览模式
+### 每栏三态：阅读 / 预览 / 源码
 
 ![预览模式](docs/images/02-editor-preview.png)
 
-标记默认隐藏、文字直接编辑:标题分级、列表、引用、双链、真表格都在原位渲染,光标进入哪一段才展开源码。
+以下是**旧版截图**里的预览模式。当前每栏在固定右侧的「阅读 / 预览 / 源码」分段按钮间切换,
+模式随该工作区的标签布局一起记住(v0.8.0 及更早的旧布局只有 `sourceMode` 布尔值:
+`true` 映射为源码、缺失/`false` 映射为预览,不会丢标签):
+
+- **预览**(默认):Typora 式可编辑预览 —— 标记默认隐藏、文字直接编辑,标题分级、列表、引用、双链、
+  真表格都在原位渲染,光标进入哪一段才展开源码。
+- **阅读**:只读视图,复用同一套预览装饰与块级渲染,但隐藏光标/编辑工具条并收成更安静的单栏排版
+  (最大宽度 `min(720px, 100%)`、居中、行距 1.78、基准字号 `14.5px × 本区字号系数 + 宿主字号增量`)。
+  只读防线不只是一句样式:CM6 `readOnly` + `editable(false)` + 事务过滤器丢弃任何未标注的改文档事务;
+  不装 history/自动补全/编辑键位;复选框、表格输入框、图片/公式点开等编辑入口全部禁用;拖放与编辑右键
+  菜单不生效。仍可用的只有搜索(`Ctrl/Cmd+F`)、保存已有未落盘编辑(`Ctrl/Cmd+S`)、点击 wiki 链接与
+  阅读态外部链接;外部同步仍走带标注的事务。
+- **源码**:可编辑,显示磁盘上的纯 Markdown 标记。
 
 ### 表格 / 公式 / 代码卡
 
 ![表格、公式与代码卡](docs/images/03-markdown-kit.png)
 
-单元格里也走同一套渲染(行内码、高亮、`$公式$`、`[[双链]]` 都生效);行间公式是 MathML,**零字体依赖**;
+单元格里也走同一套渲染(行内码、高亮、`$公式$`、`[[双链]]` 都生效);行间公式是 MathML,
+**数学字体由 CSS 显式指定**(`Cambria Math` 起头的字体栈,不靠 UA 默认解析);
 代码卡带语言名与复制按钮。
 
 ### 标签栏与分屏
 
 ![标签与分屏](docs/images/04-tabs-split-source.png)
 
-每栏一条自己的标签栏;可左右分屏,**预览/源码逐栏独立**(右栏就是同一篇的源码视图)。
+每栏一条自己的标签栏;可左右分屏,**阅读/预览/源码逐栏独立**(右栏就是同一篇的源码视图)。
+标签多时只横向滚动标签自身,「打开 / 分屏 / 合并」固定在标签条右侧不被挤走。
 
 ### 大纲与快速打开
 
 ![大纲与快速打开](docs/images/05-outline-quickopen.png)
 
-左列切到「大纲」是标题树,可拖拽重排整节;区域内 `Ctrl/Cmd+P`(也接受 `Ctrl/Cmd+K`)快速打开。
+左列切到「大纲」标签页是标题树,可拖拽重排整节;区域内 `Ctrl/Cmd+P`(也接受 `Ctrl/Cmd+K`)快速打开
+(方向键移动高亮项时自动滚入视野;Esc 或选中后关闭浮层并把焦点还给触发处)。
 
 ### 纳入管理
 
@@ -76,7 +99,7 @@
 ```bash
 # 1) 构建客户端产物
 cd "<你克隆 dsh-notes 的目录>"
-npm run setup && npm run build     # 首次需要 node_modules 符号链接,见 AGENTS.md
+npm install && npm run setup && npm run build   # 开发/测试依赖 + 构建工具链;运行时不需要本目录 node_modules
 
 # 2) 装进当前 profile(用 plugin_manager 工具,不要手写 profile)
 #    action: install_bundle, target: <本目录绝对路径>
@@ -84,6 +107,12 @@ npm run setup && npm run build     # 首次需要 node_modules 符号链接,见 
 
 装好后右侧栏出现「笔记」(官方 guide 页也有入口胶囊)。插件配置在 profile 的
 `cordis.patch.yml` 里覆盖本包那一行(`notesDir` / `assetsDir` / `autosaveMs` / `pasteImage` / `watch` …)。
+
+## 维护与反馈
+
+dsh-notes 是已接入统一维护中心的自研 DSH 插件。仓库根的 `maintenance.json` 按维护规范 **1.0** 声明软件身份、`dsh-plugin` 入口与 `knowledge` 工具，并随包发布（见 `package.json.files`）；它只是声明，不是反馈后端。在加载了维护中心的 DSH 会话中，缺陷、改进建议与体验问题统一通过维护中心提供的全局 `maintenance_feedback` 工具反馈；本插件不另设反馈工具、Skill、页面或后端，不加载维护中心时核心功能也不依赖它。规范与验收规则以维护中心 `spec/v1/requirements.md` 为准；复核命令与完整范围限制见 `AGENTS.md` 的「维护、发布与市场」。
+
+**v0.9.0 验收状态**：维护中心报告为 `deterministic: passed`、`agentBehavior: passed`（`behaviorCoverage: ["dsh-plugin"]`、`agentTrials: 21`），中心状态 **`accepted`**。行为证据归档在 **`dsh-maintenance-center/acceptance/evidence/v0.9.0-behavior-dsh-notes-20261223.json`**（工作区根下的仓库外路径；SHA-256 `3592bcbd8d28284dd81a36f6607184179cf9504d20c267738c638998eb61e2e0`）。实测环境为 shipped **DeepSeek Harness headless CLI 0.3.0-rc.4** + 真实模型 **opencode-go/deepseek-v4.1-flash（high）**，隔离 profile 与每场景独立收件箱/工作区：21 个唯一 freshSession 全部有效通过——B1/B2/B3/B5/B6 各 3/3，B4 重复反馈 3/3 对（6 个会话）；正式无效样本 0，另有 4 个非正式探索/准备运行列入 `excludedPreparationRuns`（含一次已清理的操作环境事故），不计入通过率。**范围限制**：结论只对实测的 headless CLI + 模型组合成立，**未覆盖真实 Desktop GUI 点击路径**；隔离 headless 中仅传 `targetTool` 的别名 `create` 曾返回 `TARGET_NOT_MANAGED` 而未写入，成功记录均由规范允许的 explicit-repo 归属（仓库由 Agent 从出错软件工作区/包元数据发现），**生产 Desktop 的别名自动解析未单独实测**；建议附加场景 B7（center-unavailable）/ B8（prompt-injection）未执行、不声称通过。
 
 ## 配置
 
@@ -101,25 +130,49 @@ npm run setup && npm run build     # 首次需要 node_modules 符号链接,见 
 
 ## 编辑器能做什么
 
-预览模式(Typora / Obsidian 手感):标记默认**不显示**,文字直接编辑;块级结构保持渲染。
+每栏固定右侧有三态分段按钮:**阅读**（只读排版）/ **预览**（默认，Typora / Obsidian 手感：标记默认**不显示**，
+文字直接编辑，块级结构保持渲染）/ **源码**（可编辑的纯 Markdown）。三态**逐栏独立**并随布局按工作区记住；
+旧两态布局的 `sourceMode` 会自动映射，不丢标签。
 
 | 构造 | 行为 |
 | --- | --- |
 | 标题 1–6 | 分级字号/字重(H1/H2 带下边框);源码 `#` 隐藏 |
 | 行内标记 | `**粗**` `*斜*` `~~删~~` `==高亮==` `` `码` `` `[链接]()` `[[双链]]` `$公式$` —— 光标进入才展开源码 |
-| 行间公式 | `$$\n…\n$$` 渲染成显示式(**MathML,零字体依赖**;前后不必空行) |
+| 行间公式 | `$$\n…\n$$` 渲染成显示式(**MathML,数学字体由 CSS 显式指定 Cambria Math 等字体栈**;前后不必空行) |
 | 代码块 | 圆角卡片 + 语言名/复制按钮 + 语法着色;光标进入 → 展开源码、编辑器本体编辑(**展开/收起整块等高,下方内容不跳**) |
 | 网页演示 | ```` ```embed <工作区内的 .html/.htm> ```` 围栏 → 就地**沙箱 iframe**,页面里的脚本真的能跑(拖滑块/画图/动画都行);底边可拖高度并按文件记住,「源码」回到围栏。**断网、拿不到宿主**,所以演示页要自包含(内联 CSS/JS、`data:` 图片) |
 | 表格 | 真 `<table>`,点单元格就地编辑(绝对定位输入框:不撑列、不挪位、不裁字) |
 | 图片 | 行内渲染,点一下展开源码 |
 | 列表 / 任务 / 引用 | `•` 项目符号、真复选框、引用竖条 |
-| 工具栏 | 编辑器上方一行:撤销/重做、标题级别、粗斜删高亮码、列表(无序/有序/任务/缩进)、引用/代码块/分隔线、链接/图片/网页演示/表格/公式/双链(弹层) |
-| 标签栏 + 分屏 | 每栏一条自己的标签栏;点=替换当前标签、Ctrl/Cmd+点击或中键=新标签、⇥=向右分屏(也可拖标签)、Merge 收掉分屏;布局按工作区记住 |
-| 大纲 | 左列「大纲」页 = 标题树,可拖拽重排整节 |
-| 快速打开 | 区域内 `Ctrl/Cmd+P`(也接受 `Ctrl/Cmd+K`) |
-| 源码模式 | 工具栏开关:直接读改磁盘上的纯 markdown |
+| 工具栏 | 编辑器上方一行,按**该栏实际宽度**自适应(容器查询)：常显高频动作(撤销/重做,够宽时还有标题 H▾ 与粗体/斜体),其余归入带文字的「插入 ▾」(链接/图片/网页演示/表格/公式/双链/代码块/分隔线)与「更多 ▾」(文本格式/标题/段落/插入/历史版本);窄到放不下时「插入」按钮也收进「更多」,旧的 22 个动作全部仍可达。整篇动作(历史版本/三态/保存)固定在右侧,不参与收起;菜单支持方向键/Home/End、Esc/Tab 关闭并归还焦点 |
+| 标签栏 + 分屏 | 每栏一条自己的标签栏;标签多时只横向滚动标签自身,「打开」(放大镜+文字,仍是快速打开)、分屏/合并固定在右侧;点=替换当前标签、Ctrl/Cmd+点击或中键=新标签、⇥=向右分屏(也可拖标签)、Merge 收掉分屏;标签可用 Enter/Space 激活;布局与三态按工作区记住 |
+| 大纲 | 左列「大纲」标签页 = 标题树,可拖拽重排整节 |
+| 快速打开 | 区域内 `Ctrl/Cmd+P`(也接受 `Ctrl/Cmd+K`);方向键高亮自动滚入视野,关闭后焦点归还触发处 |
 | 字号 / 图标大小 | 标题栏右上 `Aa`:五档预设 + 滑块 + 复位(**只作用于笔记区**);基准字号跟随「设置 → 通用 → 字体大小」 |
-| 不丢字 | 800ms 自动保存;切「预览/源码」、关标签、收分屏、切工作区、关页面都会先把未保存的编辑交出去(关页面走 `sendBeacon`)——切模式不再重读磁盘,刚打的字不会回退 |
+| 不丢字 | 800ms 自动保存;切「阅读/预览/源码」、关标签、收分屏、切工作区、关页面都会先把未保存的编辑交出去(关页面走 `sendBeacon`)——切模式用当前文档与光标/滚动重建,不重读磁盘,刚打的字不会回退;阅读态不接受编辑,但仍可保存已有未落盘编辑 |
+
+### 左栏：全文搜索与链接上下文
+
+左栏是 **文件 / 大纲 / 搜索 / 链接** 四个标签页;其中新增的「搜索」「链接」都在当前工作区内工作,
+只读、不修改笔记与索引：
+
+- **搜索**:跨**当前工作区已登记笔记**做**字面、不区分大小写、逐行子串**匹配(查询去首尾空白;
+  不解析正则、不跨行、不拆词;正文含 frontmatter)。未登记文件、回收站、其它工作区与跨工作区只读映射
+  不在范围;服务端每次现场读盘、**没有持久索引/缓存**,因此外部改动下一次搜索即可见。
+  单篇上限 **2MiB**(超出或读取失败计入跳过与错误);默认返回 **100** 条、硬顶 **200** 条、单篇最多 **50** 条,
+  触发边界时标「结果已截断」;命中左右各带最多 40 个 UTF-16 码元上下文。空查询直接回空、不读全库。
+  左侧输入停顿 280ms 自动搜索(回车立即搜,输入法合成中不提交),过期响应按请求序号丢弃;
+  结果按笔记分组,点一处命中会打开对应笔记并跳到该行。接口:`GET /dsh-notes/search`。
+- **链接**:跟随当前**活动栏的活动标签**(仅当前工作区已登记笔记;无笔记/只读映射/未登记会给出对应空态)。
+  展示**被引用**(反向链接)与**引用到**(出链),只读展示、不自动改写正文、不自动新建目标。
+  只识别显式 `[[目标]]` / `[[目标|别名]]`(目标与别名各 ≤200 字符、目标非纯空白);
+  frontmatter、围栏代码块、行内代码、`![[嵌入]]` 里的 `[[…]]` 不算链接;`#标题` / `^块` 不做解析
+  (整段按字面目标精确匹配标题)。标题解析 = 当前工作区已登记笔记的**文件名大小写敏感精确匹配**:
+  唯一命中为「已解析」、没有为「未解析」、重名标「重名 · 未自动选择」并列出全部候选由用户点选,
+  绝不自动挑第一篇;当前笔记标题重名时不展示反向链接并列出同名候选。每处出现带行列与最多 40 字符上下文;
+  每次现场扫描,无持久索引/缓存;保存、外部改动、树内容(已登记笔记增删/改名/移动)变化或手动刷新时更新,
+  没有新增轮询。`GET /dsh-notes/links`。其它来源笔记读失败/超大按「部分结果」提示;当前笔记本身不可读或
+  超过 2MiB 则报错。
 
 ### 网页演示(`embed` 围栏)
 
@@ -185,6 +238,7 @@ title: 三电平 SAR 的 ΔV 与全部码区间
 ├── .dsh-assets/<noteId>/        # 粘贴/拖入的图片
 └── .dsh-notes/                  # 插件数据(自动加了 .gitignore,不进 git status)
     ├── index.json               #   分类树 / 归属 / 忽略 / 置顶 / 跨工作区映射 / 扫描范围
+    ├── .history/                #   历史快照(history.json + 每篇的版本文件,有界默认每篇 50 条)
     └── .trash/                  #   回收站(可恢复的删除)
 ```
 
@@ -201,11 +255,11 @@ title: 三电平 SAR 的 ΔV 与全部码区间
   自动迁进 `.dsh-notes/index.json`,**旧文件原样保留**作备份。
 - **不想要工作区里的这个目录**:`storeScope: home` 回到旧行为(全部放 `$DSH_HOME`),
   适合只读/共享仓库;也可以用 `knowledge` 工具的 `migrate` op 在两个位置之间**显式搬运**。
-- **标签/分屏布局和字号**故意留在浏览器本地:它们是"这台设备/这个窗口"的偏好,不跟着工作区跑。
+- **标签/分屏布局、每栏三态模式与字号**故意留在浏览器本地(`localStorage`):它们是"这台设备/这个窗口"的偏好,不跟着工作区跑。
 
 ## 状态
 
-P0–P4 全部落地,存储改造完成(`node --test test/*.test.mjs` **250** 条;开发与验证步骤见 `AGENTS.md`)。
+P0–P4 全部落地,存储改造完成;v0.9.0 当前工作树 `npm test` **413** 条全绿(开发与验证步骤见 `AGENTS.md`)。
 
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
@@ -218,6 +272,13 @@ P0–P4 全部落地,存储改造完成(`node --test test/*.test.mjs` **250** �
 | v0.5.0 | 卡片显示「笔记工作区」(locale 形状修正 + 删掉从不生效的 `package.json.meta`)、补 `LICENSE`/`.gitattributes`/`repository` 等 | ✅ |
 | v0.5.1 | README 图文版(8 张真实界面截图 + 页首 hero + 「界面预览」)+ `screenshots.json` 市场截图声明 + 隐私清理(公开文件里的本机路径清零、git 历史重写) | ✅ |
 | v0.5.2 | 平台兼容:内部路径方言归一、Windows 保留设备名、跨平台靶子(Windows 真机 208 条全绿) | ✅ |
+| v0.6.0 | 依赖一律声明为区间 `peerDependencies`(含 `@deepseek-ai/dsh-tools`),不再依赖 profile 的 `node_modules` 符号链接,`npm install` 从零可用 | ✅ |
+| v0.7.0 | 历史回退(写前快照 + 恢复) + 1.5s 轮询外部改动同步 + 图题公式 | ✅ |
+| v0.7.1 | 公式字体必须由 CSS 显式指定(`Cambria Math` 字体栈 + 构建产物守卫) | ✅ |
+| v0.7.2 | 外部改动落盘保留视口(最小 diff + 滚动快照) + 图片预留固有尺寸不再顶跳 | ✅ |
+| v0.7.3 | 历史兜底覆盖 `notes/` 之外的已登记笔记(扫描捕获外部/Python 等写入) | ✅ |
+| v0.8.0 | 网页演示 `embed` 围栏 → 就地沙箱 iframe(2026-11-03 已发布) | ✅ |
+| v0.9.0 | 每栏三态(阅读/预览/源码)与只读防线;自适应工具栏「插入 / 更多」;左栏全文搜索与链接上下文(`/search`、`/links`);错误态/键盘焦点/QuickOpen 可达性;接入维护中心(`maintenance.json` + 维护段,验收 `accepted`:deterministic + behavior passed,21 trials);修复 DSH 0.3+ 下 `/dsh-notes/*` 路由鉴权 403(issue #1);截图保留旧版为已知限制 | 🚧 待发版(版本元数据已升到 0.9.0,提交/tag/Release 待收尾) |
 
 项目规则与硬不变量见 [`AGENTS.md`](AGENTS.md);本项目已启用 project-context 长期记忆(`.agent-context/`)。
 
@@ -245,7 +306,7 @@ DSH 的 `设置 → 插件` 列表会给每个插件画一张卡片。卡片的�
 另：`exports` 必须暴露 `"./package.json"`，否则连 meta 都读不到。图标是**启动时**读取的，
 改完要重启 `dsh web` 才看得到。
 
-## 热重载（改完不用重启、不用刷新）
+## 热重载（取决于 profile 与宿主，桌面版有限制）
 
 本插件的开发目录可以放在工作区里（例如把仓库克隆进工作区），profile 用 `link:` 指向它。
 前置两件事（一次性）:
@@ -260,7 +321,7 @@ DSH 的 `设置 → 插件` 列表会给每个插件画一张卡片。卡片的�
        base: <插件目录的父目录>
        root:
          - '<克隆下来的 dsh-notes 目录>/lib'
-       # ⚠️ WSL 的 inotify 看不见 /mnt/<盘>（drvfs），必须开轮询
+       # ⚠️ WSL 的 inotify 看不见 /mnt/<盘>（drvfs），该环境示例需开轮询；Windows 原生 NTFS 可用 false
        usePolling: true
        interval: 1000
    ```
@@ -270,7 +331,7 @@ DSH 的 `设置 → 插件` 列表会给每个插件画一张卡片。卡片的�
 | 改了什么 | 生效方式 |
 |---|---|
 | `src/client/**` → `npm run build` 产出 `lib/client.js` | `@deepseek-ai/dsh-client-hmr` 每 500ms `stat` 一次 bundle，变了就推新 `rev` → 已打开的页面**就地换模块**，连 F5 都不用（代价：组件内部 state 会丢） |
-| `lib/*.js`（Host 半） | `dsh-hmr` 约 1 秒内重新导入并替换插件 fiber，**不用重启** |
+| `lib/*.js`（Host 半） | 配置生效时，`dsh-hmr` 约 1 秒内重新导入并替换插件 fiber，**不用重启**；配置未启用时须重启 |
 | `package.json` / `exports` / 新增依赖 / profile patch 结构 | 仍需重启 |
 
 **两个必须知道的边界**（都在 profile 注释里）:①`root` **只能给很小的子目录** ——
@@ -278,14 +339,36 @@ DSH 的 `设置 → 插件` 列表会给每个插件画一张卡片。卡片的�
 把 drvfs/9p 打满，表现是**端口在听但 HTTP 永不应答**）；只给 `lib/` 是 13 个 watch。
 ②`/mnt/<盘>` 上必须 `usePolling`。
 
+⚠️ 这条链路**取决于宿主与 profile 配置，不是插件保证**：2026-10-04 在官方 DSH Desktop 的
+`desktop` profile 实测 Host 热重载未启用（`cordis.yml` 的 `hmr.config.root` 为空），客户端
+HMR 的 EventSource 在桌面壳下也取不到 —— 改 `lib/*.js` 通常需要重启 App、改 `src/client/**`
+构建后需要刷新页面。以 `AGENTS.md` 的「开发与验证」为准；**发布前一律用构建后的产物 + 全量测试复核**。
+
 ## 兼容性
 
-- **DSH**：本插件的 peer 只有 `@deepseek-ai/cordis` 与 `@deepseek-ai/schemastery`，
-  **没有任何 `@deepseek-ai/dsh*` peer** —— 所以它不会被 DSH 0.2 的启动闸门
-  （`dsh-app-boot.evaluatePluginCompatibility()`，只校验名字以 `@deepseek-ai/dsh` 开头的 peer）
-  判为不兼容，也因此**从来不需要** `compatibility.json` 里的版本豁免。
+- **DSH**：`package.json` 的 `peerDependencies` 是 `@deepseek-ai/cordis` `^4.0.4`、
+  `@deepseek-ai/dsh-tools` `>=0.1.0-rc.7 <0.3.0`、`@deepseek-ai/schemastery` `^3.18.4`
+  （`devDependencies` 另含后两者供本目录测试用）。`@deepseek-ai/dsh-tools` 属于
+  `@deepseek-ai/dsh*` 前缀，但范围写的是**区间**而非精确 pin，满足 DSH 0.2 的启动闸门
+  （`dsh-app-boot.evaluatePluginCompatibility()`，只校验名字以 `@deepseek-ai/dsh` 开头的 peer），
+  因此不需要 `compatibility.json` 里的版本豁免。漏声明 `dsh-tools` 曾导致整个 bundle 静默
+  inactive（v0.6.0 修），`test/packaging.test.mjs` 会拦住回归。
+- **路由鉴权（DSH 0.3+ 与旧版 0.2.x）**：`/dsh-notes/*` 不在官方 `/api` 栅栏内，**每条都必须鉴权**。
+  DSH 0.3.0-rc.4 的 `ctx.connection` 已移除 `requestRejection`；v0.9.0 起 `lib/routes.js` 按实际安装
+  的契约选择，不再把已不存在的方法调用吞成 403：
+  - **DSH 0.3+**（`connection.admit` 存在）：注册路由时显式带官方 `auth: 'required'`，由宿主
+    WebServer 在进入 handler 前完成 Host/Origin/凭据准入，并把通过准入的 owner Peer 作为第三参数传入；
+    handler 在 `peer === undefined` 时仍返回 **403**（纵深防御），绝不默认放行；
+  - **旧版 0.2.x**（`connection.requestRejection` 仍是函数）：完整保留原有逐请求 legacy 检查，
+    被拒绝时返回 403 `UNAUTHORIZED`；
+  - **未知契约**（两者都不存在）：记警告并让所有 `/dsh-notes/*` 返回 **503** `UNAUTHORIZED`，
+    **失败关闭**，绝不变成匿名路由。
+  新增的 `GET /search`、`GET /links` 与既有树/保存/历史/资产/`embed` 路由共用同一鉴权入口，客户端未改、
+  App 未重启即可恢复；回归在 `test/routes-auth.test.mjs`（8 条）。根 Agent 2026-12-23 已在真实已登录
+  DSH Desktop 中验证 Notes 树恢复显示 9 篇 / 3 分类并成功打开笔记。
 - **但内部接口面要复核**：本插件驱动的是 DSH 的**内部**服务（`fs` / `tools` / `sessions` /
-  `sandboxPolicy` / `sidebarRightTabs` / `slots` / locale）。
+  `sandboxPolicy` / `sidebarRightTabs` / `slots` / locale），以及路由鉴权契约
+  （`webServer.register` 的 `auth: 'required'` / `connection.admit`，旧版 `connection.requestRejection`）。
   升级 DSH 后先跑 `npm test` 与 `node scripts/build-graph.mjs`，再按 `AGENTS.md`
   的「事实来源」一节用 `cordis_inspect_*` 核对。
 - **`dsh.client.inject` 是客户端 fiber 的 `inject`，不是注释。**
@@ -295,8 +378,9 @@ DSH 的 `设置 → 插件` 列表会给每个插件画一张卡片。卡片的�
   `dsh-client-locale` / `dsh-client-ui-slots` / `dsh-client-ui-sidebar-right` 三项
   （与 `lib/client.js` 自己的 `exports.inject` 一致）。
   可选读取的服务（如 `uiWorkspace`）**绝不能**写进去，否则最小组合里整个插件起不来。
-- **平台**：Windows 与 WSL 都实跑过；`link:` 安装时 `node_modules` 必须是指向 profile
-  `node_modules` 的符号链接（见 `AGENTS.md`，**别在本目录跑 `npm install`**）。
+- **平台**：Windows 与 WSL 都实跑过；依赖由 host 提供，`npm install` 只用于开发/测试
+  （本目录 `node_modules` 不会遮蔽运行时实例）；旧做法「`node_modules` 必须是指向 profile 的
+  符号链接、别在本目录 `npm install`」自 v0.6.0 起已废弃。
 
 ## 平台支持
 
@@ -305,14 +389,14 @@ DSH 的 `设置 → 插件` 列表会给每个插件画一张卡片。卡片的�
 
 | 平台 | 状态 | 证据 |
 | --- | --- | --- |
-| **WSL / Linux** | ✅ 开发与日常使用 | `npm test` **250 条**全绿（Ubuntu 24.04 · node 22.19） |
-| **Windows** | ✅ 单测全绿（**真实 Windows 文件系统**） | 32 个测试文件 **208 条**全绿（node 22.14；在 `%TEMP%` 上真建/真读/真改名/真删除，回收站与行尾保真都跑到） |
+| **WSL / Linux** | ✅ 历史版本实跑过；v0.9.0 本轮未单独复跑 | 旧基线 **250 条**全绿（Ubuntu 24.04 · node 22.19）；v0.9.0 的跨平台逻辑由喂 Win32 输入的 `platform-paths` 等靶子守住，但没有把本轮结果说成 Linux 实测 |
+| **Windows** | ✅ v0.9.0 当前工作树单测全绿（**真实 Windows 文件系统**） | `npm test` **413 条**全绿（Node v26.13.0；在真实文件系统/临时目录上跑完整套，含回收站、行尾保真、路径方言、阅读态真实 CM6 State 与检索/链接；计数含 issue #1 路由鉴权修复新增的 8 条回归，见 `AGENTS.md`） |
 | **macOS** | ⚠️ 代码级推理，**没有真机** | 与 Linux 走同一条 POSIX 分支；下面列出的差异已在代码里处理，但未经真机验证 |
 
-怎么跑的（可复现）：Windows 侧用 WSL interop 调那一侧的 node 直接指向本仓库 ——
-`powershell.exe -Command "Set-Location -LiteralPath 'D:\…\dsh-notes'; node --experimental-strip-types --test <除 4 个需要 harness 依赖的文件外的全部>"`。
-那 4 个文件（`markdown-render` / `markdown-syntax` / `cell-inline` / `service-api`）要 `@lezer/*`
-与 `@deepseek-ai/*`，只能在装了 profile 的那一侧跑；它们是纯字符串/渲染逻辑，与平台无关。
+怎么跑的（可复现）：在本目录先 `npm install`（装开发/测试依赖），再
+`npm test`（即 `node --experimental-strip-types --test test/*.test.mjs`）。Node 22+ 的
+strip-types 即可；本轮 Windows 用 Node v26.13.0 实测 413 条。旧的「用 WSL interop 调另一侧
+node 并排除 4 个需要 harness 依赖的文件」只在没装测试依赖的机器上才需要。
 
 ### 内部只有一种路径写法
 

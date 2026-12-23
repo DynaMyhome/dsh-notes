@@ -44,43 +44,49 @@ import {
 import { initialAnchor, normalizedLength } from './editor/frontmatter'
 import { applyTableAction, type TableActionKind } from './editor/table-model'
 import type { WidgetStrings } from './editor/table'
+import {
+  HEADING_LEVELS,
+  INSERT_MENU_GROUPS,
+  MORE_MENU_GROUPS,
+  type EditorActionId,
+  type ToolbarMenuActionId,
+  type ToolbarMenuGroup,
+  type ToolbarMenuGroupId,
+} from './editor/toolbar-model'
 import type { OutlineItem } from './OutlinePane'
+import { ActionMenu, type ActionMenuItem, type ActionMenuSection } from './ActionMenu'
 import { ContextMenu, type MenuEntry } from './ContextMenu'
 import { HistoryPanel } from './HistoryPanel'
-import { setSourceMode as applySourceMode } from './editor/mode'
+import {
+  EDITOR_MODE_LABEL_KEYS,
+  EDITOR_MODE_TITLE_KEYS,
+  EDITOR_MODES,
+  isReadingMode,
+  modeFromSourceMode,
+  setSourceMode as applySourceMode,
+  sourceModeOf,
+  type EditorMode,
+} from './editor/mode'
+import { jumpApplies, type JumpRequest } from './editor/jump'
 import { buildNoteReference, headingBreadcrumb } from './editor/reference'
 import {
   IconBold,
   IconCheck,
-  IconCode,
-  IconCodeBlock,
-  IconEmbed,
   IconHistory,
-  IconHr,
-  IconHighlight,
-  IconImage,
-  IconIndent,
   IconItalic,
-  IconLink,
-  IconList,
-  IconMath,
-  IconOrderedList,
-  IconOutdent,
-  IconQuote,
   IconRedo,
-  IconStrike,
-  IconTable,
-  IconTaskList,
   IconUndo,
   IconWarn,
-  IconWikiLink,
 } from './icons'
 
 /** 自动保存的静默时长(ms)。 */
 const AUTOSAVE_MS = 800
 
-/** 工具栏弹层:需要参数的命令(同一时刻只开一个)。 */
-type ToolPopover = 'heading' | 'link' | 'table' | 'math' | null
+/**
+ * 编辑器条上的浮层(同一时刻只开一个):需要参数的旧弹层 + 两个溢出菜单。
+ * 材质都是 `.dsh-notes-popover`(宿主菜单 token + blur),定位相对编辑器条。
+ */
+type ToolPopover = 'heading' | 'link' | 'table' | 'math' | 'insert' | 'more' | null
 
 /** 表格选择器的网格上限(行 × 列)。 */
 const TABLE_ROWS = 6
@@ -103,7 +109,9 @@ export interface EditorPaneProps {
   /** 光标所在行变化(大纲高亮当前小节)。 */
   onCursorLine?: (line: number) => void
   /** 请求跳转到某一行(`nonce` 变化即触发一次)。 */
-  jumpTo?: { line: number; nonce: number } | null
+  jumpTo?: JumpRequest | null
+  /** 跳转请求已实际执行(外壳据此清掉请求,避免以后重开同一篇时误跳)。 */
+  onJumpDone?: (nonce: number) => void
   /** 大纲拖拽重排章节的请求(`nonce` 变化即触发一次)。 */
   outlineMove?: { fromLine: number; toLine: number; mode: 'before' | 'after'; nonce: number } | null
   /** 点 `[[双链]]`(外壳决定打开还是新建)。 */
@@ -116,10 +124,20 @@ export interface EditorPaneProps {
   /** 当前工作区已知标题(双链上色用)。 */
   getKnownTitles?: () => Set<string>
   /**
-   * 源码模式由**外壳**控制(分屏时两栏各自独立);不传就退回组件内部 state。
+   * 三态模式由**外壳**控制(分屏时两栏各自独立,按栏持久化在布局里);不传就退回组件内部 state。
    * 切模式仍然靠重建编辑器(装饰与 StateField 都在扩展里,建好就定了)。
    */
+  mode?: EditorMode
+  /** 请求切到某个模式(阅读/预览/源码);外壳负责更新布局并持久化。 */
+  onModeChange?: (mode: EditorMode) => void
+  /** 一次保存真正成功(或自愈对齐)后通知外壳(链接面板据此刷新当前笔记上下文)。 */
+  onSaved?: (noteId: string) => void
+  /**
+   * 旧两态接口(仅在没有 `mode` 时作为回退保留)。
+   * @deprecated use `mode` / `onModeChange`
+   */
   sourceMode?: boolean
+  /** @deprecated use `onModeChange` */
   onToggleSourceMode?: () => void
   /**
    * 是否显示工具栏(默认 true)。
@@ -162,6 +180,9 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
   const versionRef = useRef<string>('')
   const timerRef = useRef<number | null>(null)
   const dirtyRef = useRef(false)
+  /** 最新 onSaved 回调的镜像(不改变 saveText 的依赖,避免重建保存闭包)。 */
+  const savedRef = useRef(props.onSaved)
+  savedRef.current = props.onSaved
   /**
    * 正在保存(守卫式 save 在飞行中)。
    *
@@ -197,13 +218,15 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
     /** 点在表格里时带上:这块表的源范围与该单元格的行/列。 */
     table?: { from: number; to: number; row: number; col: number }
   } | null>(null)
-  const [docPath, setDocPath] = useState<string | null>(null)
   /** 绝对路径的镜像:`attachEditor` 建于磁盘读取之后,只能从 ref 拿(见下)。 */
   const docPathRef = useRef<string | null>(null)
   const [length, setLength] = useState(0)
-  /** 源码模式(Typora 式:默认预览,标记全隐藏;要看/改源码时切过来)。 */
-  const [localSourceMode, setLocalSourceMode] = useState(false)
-  const sourceMode = props.sourceMode ?? localSourceMode
+  /** 三态模式(默认预览;外壳受控时用 props.mode,否则用组件内部 state)。 */
+  const [localMode, setLocalMode] = useState<EditorMode>('preview')
+  const mode: EditorMode =
+    props.mode ?? (props.sourceMode === undefined ? localMode : modeFromSourceMode(props.sourceMode))
+  const reading = isReadingMode(mode)
+  const sourceMode = sourceModeOf(mode)
   /**
    * CM6 装饰层里的文案(代码卡的复制按钮、元数据 chip…)。
    *
@@ -244,6 +267,11 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
   const [tablePick, setTablePick] = useState<{ rows: number; cols: number } | null>(null)
   /** 编辑器条(弹层的定位上下文 + 判断"点在外面"的边界)。 */
   const barRef = useRef<HTMLDivElement | null>(null)
+  /**
+   * 打开浮层的触发按钮。Esc / Tab / 「取消」关闭弹层时把焦点还回去
+   * (以前 Esc 后焦点掉到 body,键盘用户得从头 Tab 一遍)。
+   */
+  const popoverTriggerRef = useRef<HTMLElement | null>(null)
 
   /**
    * 保存(守卫式)。`text` 省略时取编辑器当前内容。
@@ -264,6 +292,7 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
       dirtyRef.current = false
       setSaveState('saved')
       setConflict(null)
+      savedRef.current?.(note.id)
       // 身份标识被删/被改 → Host 已按索引写回:编辑区同步成磁盘内容,免得下一次
       // 自动保存又把它删掉(用户看不到的"来回打架")。
       if (result.restoredId === true && typeof result.text === 'string') {
@@ -282,6 +311,7 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
           dirtyRef.current = false
           setSaveState('saved')
           setConflict(null)
+          savedRef.current?.(note.id)
           return
         }
         setConflict({ version: caught.currentVersion ?? '', text: caught.currentText ?? null })
@@ -319,16 +349,19 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
         parent: host,
         doc: text,
         documentPath: docPathRef.current,
-        sourceMode,
+        mode,
         strings: widgetStringsRef.current,
         sessionId,
         workspaceKey: props.workspaceKey ?? null,
         onChange: () => {
-          dirtyRef.current = true
-          setSaveState('dirty')
           const current = editorRef.current?.getDoc() ?? ''
           setLength(current.length)
           outlineRef.current?.(parseOutline(current))
+          // 阅读态绝不把文档标脏/排自动保存:外部同步的 docChanged 也会走这里,
+          // 状态由 applyExternalText 自己对齐(上面只是刷新字符数/大纲)。
+          if (reading) return
+          dirtyRef.current = true
+          setSaveState('dirty')
           if (timerRef.current !== null) window.clearTimeout(timerRef.current)
           timerRef.current = window.setTimeout(() => {
             void saveRef.current()
@@ -338,6 +371,8 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
         // 粘贴/拖入的图片 → 上传到资产目录 → 在光标处插入 markdown 链接
         onImageFile: (file: File) => {
           void (async () => {
+            // 双保险:阅读态连资产上传都不应发生(createEditor 的阅读扩展也不注册此回调)。
+            if (reading) return
             try {
               const asset = await uploadAsset(sessionId, note.id, file.name, file)
               const editor = editorRef.current
@@ -368,7 +403,7 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
       if (clamped > 0) editorRef.current?.view.dispatch({ selection: { anchor: clamped } })
       if (scrollTop > 0) editorRef.current.view.scrollDOM.scrollTop = scrollTop
     },
-    [note.id, props.getKnownTitles, props.onWikiLink, props.workspaceKey, sessionId, sourceMode],
+    [note.id, props.getKnownTitles, props.onWikiLink, props.workspaceKey, sessionId, mode, reading, sourceMode],
   )
 
   // 回调镜像:载入 effect 的依赖必须**只有**「换笔记 / 换会话」,它内部一律走 ref 取最新回调
@@ -401,7 +436,6 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
         if (cancelled) return
         versionRef.current = String(loaded.version)
         docPathRef.current = loaded.absolutePath
-        setDocPath(loaded.absolutePath)
         setLength(normalizedLength(loaded.text))
         outlineRef.current?.(parseOutline(loaded.text))
         // 光标别停在 frontmatter 里(否则"光标进去就展开"会让每次打开都摊开元数据)
@@ -431,19 +465,23 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
   }, [note.path, sessionId])
 
   /**
-   * 切「预览/源码」:用**当前文档**重建编辑器。
+   * 切「阅读/预览/源码」:用**当前文档**重建编辑器。
    *
    * 重建是必须的(见 `attachEditor` 的注释),但**绝不能再读一次磁盘** ——
    * 版本号与脏标记原样保留,所以刚打的字还在,800ms 后照样自动保存。
+   * 进阅读态本身不调 onChange、不排保存、不写历史快照;光标与滚动位置原样带过去。
    */
-  const modeRef = useRef(sourceMode)
+  const modeRef = useRef<EditorMode>(mode)
   useEffect(() => {
-    if (modeRef.current === sourceMode) return
-    modeRef.current = sourceMode
+    if (modeRef.current === mode) return
+    modeRef.current = mode
+    // 切模式时收起上一模式的编辑浮层/右键菜单(阅读态不该残留编辑命令)。
+    setPopover(null)
+    setMenu(null)
     const editor = editorRef.current
     if (editor === null) return
     attachRef.current(editor.getDoc(), editor.view.state.selection.main.head, editor.view.scrollDOM.scrollTop)
-  }, [sourceMode])
+  }, [mode])
 
   /**
    * 关页面 / 切到后台时的**尽力落盘**。
@@ -507,12 +545,27 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
     }
   }, [note.path, sessionId])
 
-  /** 大纲点击 → 跳到该标题行。 */
+  /**
+   * 大纲 / 搜索命中 / 链接跳转 → 跳到目标行。
+   *
+   * 只在「目标就是本编辑器这篇 + 本标签活动 + 已载入完成」时执行:新打开的笔记
+   * 先经历 `loading`,等 `status === 'ready'`(编辑器已挂上)再滚,否则请求会在
+   * `editorRef.current === null` 时被吞掉。`noteId` 由外壳按目标笔记下发,旧请求不会
+   * 落到别的笔记上。每个 nonce 只执行一次;完成后回调外壳清掉请求。
+   */
+  const appliedJumpRef = useRef<number | null>(null)
   useEffect(() => {
     const target = props.jumpTo
     if (target === null || target === undefined) return
-    editorRef.current?.scrollToLine(target.line)
-  }, [props.jumpTo])
+    if (!jumpApplies(target, note.id, props.active !== false, status === 'ready')) return
+    if (appliedJumpRef.current === target.nonce) return
+    const editor = editorRef.current
+    if (editor === null) return
+    const line = Number.isFinite(target.line) ? Math.max(1, Math.floor(target.line)) : 1
+    appliedJumpRef.current = target.nonce
+    editor.scrollToLine(line)
+    props.onJumpDone?.(target.nonce)
+  }, [note.id, props.active, props.jumpTo, props.onJumpDone, status])
 
   /** 树右键「历史版本…」→ 弹出历史面板(信号按 nonce 触发一次)。 */
   useEffect(() => {
@@ -524,8 +577,10 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
   useEffect(() => {
     const request = props.outlineMove
     if (request === null || request === undefined) return
+    // 阅读态只读:大纲可以跳转(上面的 jumpTo),但拖拽重排属于文档编辑,不做。
+    if (reading) return
     editorRef.current?.moveSection(request.fromLine, request.toLine, request.mode)
-  }, [props.outlineMove])
+  }, [props.outlineMove, reading])
 
   /** 冲突:用磁盘上的内容重新载入。 */
   const reload = useCallback(() => {
@@ -702,6 +757,8 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
   const apply = useCallback(
     (action: (handle: EditorHandle) => void) => {
       setPopover(null)
+      // 阅读态兜底:工具条已隐藏,即便有残留菜单/快捷键回调也绝不执行编辑命令。
+      if (reading) return
       const editor = editorRef.current
       if (editor === null) return
       try {
@@ -713,7 +770,7 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
         console.error('[dsh-notes] 编辑器命令失败:', caught)
       }
     },
-    [t],
+    [t, reading],
   )
 
   /** 当前选区文本(链接弹层的默认"文字");换行折成空格,免得整段被塞进链接)。 */
@@ -732,6 +789,7 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
    */
   const openPopover = useCallback(
     (kind: Exclude<ToolPopover, null>, element: HTMLElement, seed = '') => {
+      popoverTriggerRef.current = element
       setPopover((current) => (current === kind ? null : kind))
       // 每次打开都重置弹层自己的字段,免得上一次的输入惊喜地留在框里
       if (kind === 'link') {
@@ -751,7 +809,15 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
     [],
   )
 
-  /** 弹层:点编辑器条之外收起,Escape 也收起(Enter 确认由各输入框自己处理)。 */
+  /** 关闭浮层;`restoreFocus` 把焦点交还触发按钮(Esc / Tab / 取消按钮)。 */
+  const closePopover = useCallback((restoreFocus = false): void => {
+    setPopover(null)
+    if (!restoreFocus) return
+    const trigger = popoverTriggerRef.current
+    if (trigger !== null && trigger.isConnected) trigger.focus()
+  }, [])
+
+  /** 浮层:点编辑器条之外收起,Escape 也收起并把焦点还给触发按钮(Enter 确认由各输入框自己处理)。 */
   useEffect(() => {
     if (popover === null) return undefined
     const onMouseDown = (event: MouseEvent): void => {
@@ -762,7 +828,7 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
       event.stopPropagation()
-      setPopover(null)
+      closePopover(true)
     }
     document.addEventListener('mousedown', onMouseDown, true)
     document.addEventListener('keydown', onKeyDown, true)
@@ -770,7 +836,7 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
       document.removeEventListener('mousedown', onMouseDown, true)
       document.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [popover])
+  }, [popover, closePopover])
 
   /** 链接弹层确认。 */
   const confirmLink = useCallback(() => {
@@ -890,6 +956,8 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
    */
   const tableAction = useCallback(
     (from: number, to: number, rowIndex: number, colIndex: number, kind: TableActionKind) => {
+      // 阅读态:表内右键菜单不出现,这里再兜一层,绝不改文档。
+      if (reading) return
       const editor = editorRef.current
       if (editor === null) return
       const view = editor.view
@@ -901,7 +969,160 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
       view.focus()
       setMenu(null)
     },
-    [],
+    [reading],
+  )
+
+  /**
+   * 工具栏/菜单的统一执行器。
+   *
+   * 旧工具栏的 22 个动作一个都没少:高频的撤销/重做、粗体/斜体(宽时还有标题 H▾)常显,
+   * 其余按「插入」「更多」两个有文字标签的菜单归档;右键菜单与快捷键原样保留。
+   */
+  const openFromMenu = (kind: 'link' | 'table' | 'math'): void => {
+    const anchor = popoverTriggerRef.current ?? barRef.current
+    if (anchor === null) return
+    openPopover(kind, anchor, kind === 'link' ? selectionText() : '')
+  }
+  const actionHandlers: Record<EditorActionId, () => void> = {
+    undo: () => {
+      // 没有编辑、但有"跳转历史"时,撤销 = 回到上一个笔记
+      if (props.onBack?.() === true) {
+        setPopover(null)
+        return
+      }
+      apply((e) => historyUndo(e.view))
+    },
+    redo: () => apply((e) => historyRedo(e.view)),
+    bold: () => apply((e) => wrapSelection(e.view, '**')),
+    italic: () => apply((e) => wrapSelection(e.view, '*')),
+    strike: () => apply((e) => wrapSelection(e.view, '~~')),
+    highlight: () => apply((e) => wrapSelection(e.view, '==')),
+    code: () => apply((e) => wrapSelection(e.view, '`')),
+    list: () => apply((e) => toggleLinePrefix(e.view, '- ')),
+    orderedList: () => apply((e) => toggleLinePrefix(e.view, '1. ')),
+    taskList: () => apply((e) => toggleLinePrefix(e.view, '- [ ] ')),
+    indent: () => apply((e) => toggleIndent(e.view, false)),
+    outdent: () => apply((e) => toggleIndent(e.view, true)),
+    quote: () => apply((e) => toggleLinePrefix(e.view, '> ')),
+    codeBlock: () => apply((e) => insertCodeFence(e.view)),
+    hr: () => apply((e) => insertHorizontalRule(e.view)),
+    link: () => openFromMenu('link'),
+    image: () => apply((e) => insertImageSnippet(e.view)),
+    embed: () => apply((e) => insertEmbedSnippet(e.view)),
+    table: () => openFromMenu('table'),
+    math: () => openFromMenu('math'),
+    wiki: () => apply((e) => insertWikiLinkSnippet(e.view)),
+  }
+  const actionLabels: Record<EditorActionId, string> = {
+    undo: t('editor.undo'),
+    redo: t('editor.redo'),
+    bold: t('editor.bold'),
+    italic: t('editor.italic'),
+    strike: t('editor.strike'),
+    highlight: t('editor.highlight'),
+    code: t('editor.code'),
+    list: t('editor.list'),
+    orderedList: t('editor.orderedList'),
+    taskList: t('editor.taskList'),
+    indent: t('editor.indent'),
+    outdent: t('editor.outdent'),
+    quote: t('editor.quote'),
+    codeBlock: t('editor.codeBlock'),
+    hr: t('editor.hr'),
+    link: t('editor.link'),
+    image: t('editor.image'),
+    embed: t('editor.htmlEmbed'),
+    table: t('editor.table'),
+    math: t('editor.math'),
+    wiki: t('editor.wikiLink'),
+  }
+  const menuItem = (id: ToolbarMenuActionId): ActionMenuItem =>
+    id === 'history'
+      ? {
+          id,
+          label: t('history.menu'),
+          disabled: status !== 'ready',
+          onSelect: () => {
+            setPopover(null)
+            setHistoryOpen(true)
+          },
+        }
+      : { id, label: actionLabels[id], onSelect: actionHandlers[id] }
+  const sectionTitle: Partial<Record<ToolbarMenuGroupId, string>> = {
+    format: t('menu.format'),
+    heading: t('editor.headingMenu'),
+    paragraph: t('menu.paragraph'),
+    insert: t('menu.insert'),
+  }
+  /** 标题级别胶囊(H1–H6 + 正文),标题弹层与「更多」菜单共用同一份定义。 */
+  const headingItems = (): ActionMenuItem[] =>
+    HEADING_LEVELS.map((level) => ({
+      id: `h${level}`,
+      label: level === 0 ? t('editor.bodyText') : `H${level}`,
+      compact: true,
+      onSelect: () => apply((e) => setHeading(e.view, level)),
+    }))
+  /**
+   * 由纯模型(toolbar-model.ts)生成菜单分组。
+   * @param groups - 要渲染的分组。
+   * @param withTitles - 是否显示分组标题(「更多」显示;单组的「插入」不重复标题)。
+   */
+  const menuSections = (groups: readonly ToolbarMenuGroup[], withTitles: boolean): ActionMenuSection[] =>
+    groups.map((group) => {
+      if (group.id === 'heading') {
+        return {
+          id: group.id,
+          title: withTitles ? t('editor.headingMenu') : undefined,
+          items: headingItems(),
+        }
+      }
+      return {
+        id: group.id,
+        title: withTitles ? sectionTitle[group.id] : undefined,
+        items: group.actions.map(menuItem),
+      }
+    })
+
+  /**
+   * 切模式(三态)。受控时交回外壳(布局会持久化),否则落到组件内部 state。
+   * 切之前先把编辑浮层/右键菜单关掉;真正的编辑器重建由上面的 `[mode]` effect 做。
+   */
+  const changeMode = (next: EditorMode): void => {
+    if (next === mode) return
+    setPopover(null)
+    setMenu(null)
+    if (props.mode !== undefined) {
+      props.onModeChange?.(next)
+      return
+    }
+    if (props.sourceMode !== undefined && props.onToggleSourceMode !== undefined && next !== 'reading') {
+      props.onToggleSourceMode()
+      return
+    }
+    setLocalMode(next)
+  }
+
+  /**
+   * 每栏固定右簇里的三态分段按钮:阅读 / 预览 / 源码。
+   * 原生 `<button>` + `aria-pressed`(键盘 Tab/Enter/Space 可达),标题说清"能不能编辑";
+   * 阅读态只剩这一组(外加左侧"阅读 · 只读"标识),编辑工具条/插入/历史/保存全部隐藏。
+   */
+  const modeControl = (
+    <span className="dsh-notes-mode-seg" role="group" aria-label={t('editor.modeGroup')}>
+      {EDITOR_MODES.map((item) => (
+        <button
+          key={item}
+          type="button"
+          className="dsh-notes-btn"
+          title={t(EDITOR_MODE_TITLE_KEYS[item])}
+          aria-label={t(EDITOR_MODE_TITLE_KEYS[item])}
+          aria-pressed={mode === item}
+          onClick={() => changeMode(item)}
+        >
+          {t(EDITOR_MODE_LABEL_KEYS[item])}
+        </button>
+      ))}
+    </span>
   )
 
   const stateText =
@@ -917,196 +1138,169 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
 
   return (
     <div className="dsh-notes-editor-pane">
-      {/* 编辑器条是弹层的定位上下文(弹层挂在条上,不是挂在会滚动的工具栏里) */}
+      {/* 编辑器条只放「对正文做什么」的控件:当前标题由上方标签条承担,不再重复一遍。
+          分屏时只有聚焦栏渲染控件(见 showToolbar),另一栏留一条等高的空条。
+          工具分组用容器查询(见 styles.ts)按编辑器宽度收起进「插入 / 更多」菜单:
+          窄侧栏里不横向滚动、不挤压,也不丢任何动作。 */}
       <div className="dsh-notes-editor-bar" ref={barRef}>
-        <span className="dsh-notes-editor-name" title={docPath ?? note.path}>
-          {note.title}
-        </span>
-        <span className="dsh-notes-spacer" />
-        {/* 一行命令:放不下就横向滚动(见 styles.ts),分组用细分隔线。
-            分屏时只有聚焦栏渲染它(见 showToolbar),另一栏留一条等高的空条。 */}
-        {props.showToolbar === false ? null : (
-        <span className="dsh-notes-toolbar dsh-notes-editor-tools" role="toolbar">
-          {/* 1 历史 */}
-          <button
-            type="button"
-            className="dsh-notes-btn"
-            title={t('editor.undo')}
-            aria-label={t('editor.undo')}
-            onClick={() => {
-              // 没有编辑、但有"跳转历史"时,撤销 = 回到上一个笔记
-              if (props.onBack?.() === true) return
-              apply((e) => historyUndo(e.view))
-            }}
-          >
-            <IconUndo />
-          </button>
-          <button type="button" className="dsh-notes-btn" title={t('editor.redo')} aria-label={t('editor.redo')} onClick={() => apply((e) => historyRedo(e.view))}>
-            <IconRedo />
-          </button>
-          <span className="dsh-notes-sep" />
+        {props.showToolbar === false ? null : reading ? (
+          /* 阅读态:只留一条安静的模式栏 —— 左侧「阅读 · 只读」标识,右侧三态分段按钮。
+             不渲染编辑工具栏、插入/更多菜单、历史与保存(会让人误以为能改文档)。 */
+          <>
+            <span className="dsh-notes-reading-label" title={t('editor.modeReading')}>
+              {t('editor.readingBadge')}
+            </span>
+            <span className="dsh-notes-spacer" />
+            <span className="dsh-notes-toolbar dsh-notes-editor-actions">{modeControl}</span>
+          </>
+        ) : (
+          <>
+            <span className="dsh-notes-toolbar dsh-notes-editor-tools" role="toolbar" aria-label={t('editor.toolbar')}>
+              {/* 常显:撤销 / 重做 */}
+              <span className="dsh-notes-tool-group dsh-notes-tool-essentials">
+                <button
+                  type="button"
+                  className="dsh-notes-btn"
+                  title={t('editor.undo')}
+                  aria-label={t('editor.undo')}
+                  onClick={actionHandlers.undo}
+                >
+                  <IconUndo />
+                </button>
+                <button
+                  type="button"
+                  className="dsh-notes-btn"
+                  title={t('editor.redo')}
+                  aria-label={t('editor.redo')}
+                  onClick={actionHandlers.redo}
+                >
+                  <IconRedo />
+                </button>
+              </span>
 
-          {/* 2 标题:级别按行生效,正文 = 去掉标题 */}
-          <button
-            type="button"
-            className="dsh-notes-btn"
-            title={t('editor.headingMenu')}
-            aria-label={t('editor.headingMenu')}
-            aria-haspopup="menu"
-            aria-expanded={popover === 'heading'}
-            onClick={(event) => openPopover('heading', event.currentTarget)}
-          >
-            <span className="dsh-notes-h-mark">H</span>
-            <span className="dsh-notes-caret-mark">▾</span>
-          </button>
-          <span className="dsh-notes-sep" />
+              {/* 标题级别:容器 ≥540px 时直接露出;更窄时在「更多」里(H1–H6 + 正文胶囊) */}
+              <span className="dsh-notes-tool-group dsh-notes-tool-wide">
+                <span className="dsh-notes-sep" />
+                <button
+                  type="button"
+                  className="dsh-notes-btn"
+                  title={t('editor.headingMenu')}
+                  aria-label={t('editor.headingMenu')}
+                  aria-haspopup="menu"
+                  aria-expanded={popover === 'heading'}
+                  onClick={(event) => openPopover('heading', event.currentTarget)}
+                >
+                  <span className="dsh-notes-h-mark">H</span>
+                  <span className="dsh-notes-caret-mark">▾</span>
+                </button>
+              </span>
 
-          {/* 3 行内 */}
-          <button type="button" className="dsh-notes-btn" title={t('editor.bold')} aria-label={t('editor.bold')} onClick={() => apply((e) => wrapSelection(e.view, '**'))}>
-            <IconBold />
-          </button>
-          <button type="button" className="dsh-notes-btn" title={t('editor.italic')} aria-label={t('editor.italic')} onClick={() => apply((e) => wrapSelection(e.view, '*'))}>
-            <IconItalic />
-          </button>
-          <button type="button" className="dsh-notes-btn" title={t('editor.strike')} aria-label={t('editor.strike')} onClick={() => apply((e) => wrapSelection(e.view, '~~'))}>
-            <IconStrike />
-          </button>
-          <button type="button" className="dsh-notes-btn" title={t('editor.highlight')} aria-label={t('editor.highlight')} onClick={() => apply((e) => wrapSelection(e.view, '=='))}>
-            <IconHighlight />
-          </button>
-          <button type="button" className="dsh-notes-btn" title={t('editor.code')} aria-label={t('editor.code')} onClick={() => apply((e) => wrapSelection(e.view, '`'))}>
-            <IconCode />
-          </button>
-          <span className="dsh-notes-sep" />
+              {/* 高频行内格式:容器 ≥480px 时直接露出;更窄时在「更多 → 文本格式」 */}
+              <span className="dsh-notes-tool-group dsh-notes-tool-text">
+                <span className="dsh-notes-sep" />
+                <button
+                  type="button"
+                  className="dsh-notes-btn"
+                  title={t('editor.bold')}
+                  aria-label={t('editor.bold')}
+                  onClick={actionHandlers.bold}
+                >
+                  <IconBold />
+                </button>
+                <button
+                  type="button"
+                  className="dsh-notes-btn"
+                  title={t('editor.italic')}
+                  aria-label={t('editor.italic')}
+                  onClick={actionHandlers.italic}
+                >
+                  <IconItalic />
+                </button>
+              </span>
 
-          {/* 4 列表 */}
-          <button type="button" className="dsh-notes-btn" title={t('editor.list')} aria-label={t('editor.list')} onClick={() => apply((e) => toggleLinePrefix(e.view, '- '))}>
-            <IconList />
-          </button>
-          <button type="button" className="dsh-notes-btn" title={t('editor.orderedList')} aria-label={t('editor.orderedList')} onClick={() => apply((e) => toggleLinePrefix(e.view, '1. '))}>
-            <IconOrderedList />
-          </button>
-          <button type="button" className="dsh-notes-btn" title={t('editor.taskList')} aria-label={t('editor.taskList')} onClick={() => apply((e) => toggleLinePrefix(e.view, '- [ ] '))}>
-            <IconTaskList />
-          </button>
-          <button type="button" className="dsh-notes-btn" title={t('editor.indent')} aria-label={t('editor.indent')} onClick={() => apply((e) => toggleIndent(e.view, false))}>
-            <IconIndent />
-          </button>
-          <button type="button" className="dsh-notes-btn" title={t('editor.outdent')} aria-label={t('editor.outdent')} onClick={() => apply((e) => toggleIndent(e.view, true))}>
-            <IconOutdent />
-          </button>
-          <span className="dsh-notes-sep" />
+              {/* 插入:链接/图片/表格/公式/双链/网页演示/代码块/分隔线。容器 <360px 时整组收进「更多」 */}
+              <span className="dsh-notes-tool-group dsh-notes-tool-insert">
+                <span className="dsh-notes-sep" />
+                <button
+                  type="button"
+                  className="dsh-notes-btn dsh-notes-menu-btn"
+                  title={t('editor.insertMenuTitle')}
+                  aria-label={t('menu.insert')}
+                  aria-haspopup="menu"
+                  aria-expanded={popover === 'insert'}
+                  onClick={(event) => openPopover('insert', event.currentTarget)}
+                >
+                  <span>{t('menu.insert')}</span>
+                  <span className="dsh-notes-caret-mark">▾</span>
+                </button>
+              </span>
 
-          {/* 5 块 */}
-          <button type="button" className="dsh-notes-btn" title={t('editor.quote')} aria-label={t('editor.quote')} onClick={() => apply((e) => toggleLinePrefix(e.view, '> '))}>
-            <IconQuote />
-          </button>
-          <button type="button" className="dsh-notes-btn" title={t('editor.codeBlock')} aria-label={t('editor.codeBlock')} onClick={() => apply((e) => insertCodeFence(e.view))}>
-            <IconCodeBlock />
-          </button>
-          <button type="button" className="dsh-notes-btn" title={t('editor.hr')} aria-label={t('editor.hr')} onClick={() => apply((e) => insertHorizontalRule(e.view))}>
-            <IconHr />
-          </button>
-          <span className="dsh-notes-sep" />
-
-          {/* 6 插入:需要参数的三条走弹层 */}
-          <button
-            type="button"
-            className="dsh-notes-btn"
-            title={t('editor.link')}
-            aria-label={t('editor.link')}
-            aria-haspopup="dialog"
-            aria-expanded={popover === 'link'}
-            onClick={(event) => openPopover('link', event.currentTarget, selectionText())}
-          >
-            <IconLink />
-          </button>
-          <button type="button" className="dsh-notes-btn" title={t('editor.image')} aria-label={t('editor.image')} onClick={() => apply((e) => insertImageSnippet(e.view))}>
-            <IconImage />
-          </button>
-          <button type="button" className="dsh-notes-btn" title={t('editor.htmlEmbed')} aria-label={t('editor.htmlEmbed')} onClick={() => apply((e) => insertEmbedSnippet(e.view))}>
-            <IconEmbed />
-          </button>
-          <button
-            type="button"
-            className="dsh-notes-btn"
-            title={t('editor.table')}
-            aria-label={t('editor.table')}
-            aria-haspopup="dialog"
-            aria-expanded={popover === 'table'}
-            onClick={(event) => openPopover('table', event.currentTarget)}
-          >
-            <IconTable />
-          </button>
-          <button
-            type="button"
-            className="dsh-notes-btn"
-            title={t('editor.math')}
-            aria-label={t('editor.math')}
-            aria-haspopup="dialog"
-            aria-expanded={popover === 'math'}
-            onClick={(event) => openPopover('math', event.currentTarget)}
-          >
-            <IconMath />
-          </button>
-          <button type="button" className="dsh-notes-btn" title={t('editor.wikiLink')} aria-label={t('editor.wikiLink')} onClick={() => apply((e) => insertWikiLinkSnippet(e.view))}>
-            <IconWikiLink />
-          </button>
-        </span>
-        )}
-        {/* 7 视图 + 保存:**整篇动作**,固定在右侧、不参与横向滚动。
-            它们以前排在工具栏末尾 → 默认侧栏宽度下被挤出可视区(用户审计:工具栏 662/334,
-            「预览/源码」与「保存」在屏幕外)。 */}
-        {props.showToolbar === false ? null : (
-          <span className="dsh-notes-toolbar dsh-notes-editor-actions">
-            <button
-              type="button"
-              className="dsh-notes-btn"
-              title={t('history.open')}
-              aria-label={t('history.open')}
-              disabled={status !== 'ready'}
-              onClick={() => setHistoryOpen(true)}
-            >
-              <IconHistory />
-            </button>
-            <button
-              type="button"
-              className="dsh-notes-btn"
-              title={sourceMode ? t('editor.previewMode') : t('editor.sourceMode')}
-              aria-label={sourceMode ? t('editor.previewMode') : t('editor.sourceMode')}
-              aria-pressed={sourceMode}
-              onClick={() => {
-                if (props.onToggleSourceMode !== undefined) props.onToggleSourceMode()
-                else setLocalSourceMode((current) => !current)
-              }}
-            >
-              {sourceMode ? t('editor.modeSourceShort') : t('editor.modePreviewShort')}
-            </button>
-            <button type="button" className="dsh-notes-btn" title={t('editor.saveNow')} aria-label={t('editor.saveNow')} onClick={() => void save()}>
-              <IconCheck />
-            </button>
-          </span>
-        )}
-
-        {/* 标题级别 */}
-        {popover === 'heading' ? (
-          <div className="dsh-notes-popover" role="menu" aria-label={t('editor.headingMenu')} style={{ left: popoverLeft }}>
-            {[0, 1, 2, 3, 4, 5, 6].map((level) => (
+              {/* 更多:完整的编辑命令面板(文本格式 / 标题 / 段落 / 插入 / 历史版本),始终可见 */}
+              <span className="dsh-notes-tool-group">
+                <span className="dsh-notes-sep" />
+                <button
+                  type="button"
+                  className="dsh-notes-btn dsh-notes-menu-btn"
+                  title={t('editor.moreMenuTitle')}
+                  aria-label={t('editor.moreMenu')}
+                  aria-haspopup="menu"
+                  aria-expanded={popover === 'more'}
+                  onClick={(event) => openPopover('more', event.currentTarget)}
+                >
+                  <span>{t('editor.moreMenu')}</span>
+                  <span className="dsh-notes-caret-mark">▾</span>
+                </button>
+              </span>
+            </span>
+            {/* 整篇动作固定在右侧(不参与工具组的收起):预览/源码、保存始终可见;
+                历史版本在窄栏里收进「更多 → 历史版本…」。 */}
+            <span className="dsh-notes-toolbar dsh-notes-editor-actions">
               <button
-                key={level}
                 type="button"
-                role="menuitem"
-                className="dsh-notes-popover-item"
-                onClick={() => apply((e) => setHeading(e.view, level))}
+                className="dsh-notes-btn dsh-notes-tool-wide"
+                title={t('history.open')}
+                aria-label={t('history.open')}
+                disabled={status !== 'ready'}
+                onClick={() => setHistoryOpen(true)}
               >
-                {level === 0 ? t('editor.bodyText') : `H${level}`}
+                <IconHistory />
               </button>
-            ))}
-          </div>
-        ) : null}
+              {modeControl}
+              <button
+                type="button"
+                className="dsh-notes-btn"
+                title={t('editor.saveNow')}
+                aria-label={t('editor.saveNow')}
+                onClick={() => void save()}
+              >
+                <IconCheck />
+              </button>
+            </span>
+            {popover === 'heading' || popover === 'insert' || popover === 'more' ? (
+              <ActionMenu
+                label={
+                  popover === 'heading'
+                    ? t('editor.headingMenu')
+                    : popover === 'insert'
+                      ? t('menu.insert')
+                      : t('editor.moreMenu')
+                }
+                left={popoverLeft}
+                sections={
+                  popover === 'heading'
+                    ? [{ id: 'heading', items: headingItems() }]
+                    : popover === 'insert'
+                      ? menuSections(INSERT_MENU_GROUPS, false)
+                      : menuSections(MORE_MENU_GROUPS, true)
+                }
+                onClose={closePopover}
+              />
+            ) : null}
+          </>
+        )}
 
         {/* 链接:文字 + URL,回车即插入 */}
-        {popover === 'link' ? (
+        {!reading && props.showToolbar !== false && popover === 'link' ? (
           <div className="dsh-notes-popover dsh-notes-popover-form" role="dialog" aria-label={t('editor.link')} style={{ left: popoverLeft }}>
             <input
               className="dsh-notes-input dsh-notes-popover-input"
@@ -1137,7 +1331,7 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
               <button type="button" className="dsh-notes-btn" onClick={confirmLink}>
                 {t('editor.confirm')}
               </button>
-              <button type="button" className="dsh-notes-btn" onClick={() => setPopover(null)}>
+              <button type="button" className="dsh-notes-btn" onClick={() => closePopover(true)}>
                 {t('editor.cancel')}
               </button>
             </div>
@@ -1145,7 +1339,7 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
         ) : null}
 
         {/* 表格:拖动网格选行×列(最多 6×8) */}
-        {popover === 'table' ? (
+        {!reading && props.showToolbar !== false && popover === 'table' ? (
           <div className="dsh-notes-popover" role="dialog" aria-label={t('editor.table')} style={{ left: popoverLeft }}>
             <div className="dsh-notes-popover-label">
               {tablePick === null
@@ -1163,6 +1357,7 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
                         tablePick !== null && row < tablePick.rows && col < tablePick.cols ? ' dsh-notes-grid-cell-on' : ''
                       }`}
                       aria-label={`${row + 1} × ${col + 1}`}
+                      autoFocus={row === 0 && col === 0}
                       onMouseEnter={() => setTablePick({ rows: row + 1, cols: col + 1 })}
                       onFocus={() => setTablePick({ rows: row + 1, cols: col + 1 })}
                       onClick={() => apply((e) => insertTable(e.view, row + 1, col + 1))}
@@ -1175,7 +1370,7 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
         ) : null}
 
         {/* 公式:TeX + 行内/块级;回车默认插入行内 */}
-        {popover === 'math' ? (
+        {!reading && props.showToolbar !== false && popover === 'math' ? (
           <div className="dsh-notes-popover dsh-notes-popover-form" role="dialog" aria-label={t('editor.math')} style={{ left: popoverLeft }}>
             <input
               className="dsh-notes-input dsh-notes-popover-input"
@@ -1203,7 +1398,7 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
       </div>
 
       {notice !== null ? <div className="dsh-notes-notice">{notice}</div> : null}
-      {menu === null ? null : (
+      {reading || menu === null ? null : (
         <ContextMenu x={menu.x} y={menu.y} entries={menuEntries(menu)} onClose={() => setMenu(null)} />
       )}
       {historyOpen ? (
@@ -1268,12 +1463,23 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
           // 从左侧栏把笔记**拖进正文** = 在这里插入 `[[标题]]`(不是新开标签,
           // 也不能塞原始 id);拖到标签栏才是新开标签。
           onDragOver={(event) => {
+            // 阅读态:拖进来的笔记不插入正文、也不显示可落下的高亮(只读)。
+            if (reading) {
+              event.stopPropagation()
+              return
+            }
             if (event.dataTransfer.types.includes('text/x-dsh-note-id')) {
               event.preventDefault()
               event.dataTransfer.dropEffect = 'copy'
             }
           }}
           onDrop={(event) => {
+            if (reading) {
+              // 阅读态拒绝任何拖放写回(含 CM6 的原生文字/文件 drop);不冒泡去开新标签。
+              event.preventDefault()
+              event.stopPropagation()
+              return
+            }
             if (event.dataTransfer.getData('text/x-dsh-note-id') === '') return
             // **不自己插入**:CM6 自带的 drop 处理已经会用 text/plain(= `[[标题]]`)
             // 在落点插入一次;我们之前又手动插了一次 → 变成两份(用户实测"重复了")。
@@ -1281,6 +1487,9 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
             event.stopPropagation()
           }}
           onContextMenu={(event) => {
+            // 阅读态不弹自己的编辑右键菜单(格式/插入/表格增删都是写操作);
+            // 直接放行浏览器原生菜单,保留复制/查看等只读能力。
+            if (reading) return
             const editor = editorRef.current
             if (editor === null) return
             event.preventDefault()
