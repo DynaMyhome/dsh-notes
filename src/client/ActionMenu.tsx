@@ -25,6 +25,14 @@ export interface ActionMenuItem {
   disabled?: boolean
   /** 紧凑胶囊(标题 H1–H6 / 正文)。 */
   compact?: boolean
+  /**
+   * 左侧单色图标列(可选)。
+   *
+   * 只在"同一类动作的纯清单"里给(例如「插入 ▾」的 8 项):等宽图标列帮扫读,
+   * 又没有字号/换行造成的行高不齐。**不要给每个菜单项都铺图标** —— 命令面板里
+   * 图标多了反而更吵;图标一律复用 `icons.tsx` 的外壳(自带缩放契约)。
+   */
+  icon?: React.ReactNode
   /** 选中后执行。 */
   onSelect: () => void
 }
@@ -95,8 +103,11 @@ export function ActionMenu(props: ActionMenuProps): React.ReactElement {
         list[next]?.focus()
       }}
     >
-      {props.sections.map((section) => (
+      {props.sections.map((section, index) => (
         <React.Fragment key={section.id}>
+          {/* 分组之间统一用一条 1px 极淡分隔(与右键菜单 `.dsh-notes-menu-sep` 同一条规则),
+              不另用"大留白"当分隔 —— 两种手法混用正是旧菜单看着凌乱的原因之一。 */}
+          {index > 0 ? <div className="dsh-notes-menu-sep" role="separator" /> : null}
           {section.title !== undefined && section.title !== '' ? (
             <div className="dsh-notes-actionmenu-title" role="presentation">
               {section.title}
@@ -131,6 +142,7 @@ export function ActionMenu(props: ActionMenuProps): React.ReactElement {
                 title={item.label}
                 onClick={() => item.onSelect()}
               >
+                {item.icon !== undefined ? <span className="dsh-notes-menu-icon">{item.icon}</span> : null}
                 <span className="dsh-notes-menu-label">{item.label}</span>
                 {item.shortcut !== undefined ? <span className="dsh-notes-menu-key">{item.shortcut}</span> : null}
               </button>

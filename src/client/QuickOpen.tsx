@@ -4,15 +4,14 @@
  * 为什么不用全局快捷键:Web 里 Ctrl+P 是浏览器"打印"。所以快捷键只在**焦点位于笔记区域时**
  * 生效(`.dsh-notes-root` 上的 onKeyDown),不劫持整个应用。
  *
- * 样式内联:这个组件只有一处用,放这里比塞进 styles.ts 更清楚。
- * 字号走 `cssSize()`(和样式表同一个公式),这样它也跟着笔记区的缩放系数 /
- * 全局字号增量变 —— 写死 px 的话 Aa 调大后这里是唯一不变的地方。
+ * 样式在 `styles.ts` 的 `.dsh-notes-quickopen*`(面板族:圆角 13 / 面板阴影 / 与其它浮层
+ * 同一套材质)。**不要退回行内样式**:以前它自己写 460 / 10px / 阴影,是"同屏好几套浮层
+ * 皮肤"里最难发现的一处;字号也统一走 `sc()`(见 styles.ts 的缩放说明)。
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { TreeNote } from './api'
-import { cssSize } from './scale'
 
 /** props。 */
 export interface QuickOpenProps {
@@ -66,16 +65,7 @@ export function QuickOpen({ t, notes, onPick, onClose }: QuickOpenProps): React.
 
   return (
     <div
-      style={{
-        position: 'absolute',
-        inset: '0',
-        zIndex: 70,
-        background: 'color-mix(in srgb, var(--dsw-alias-bg-base) 55%, transparent)',
-        display: 'flex',
-        alignItems: 'flex-start',
-        justifyContent: 'center',
-        paddingTop: '48px',
-      }}
+      className="dsh-notes-quickopen-overlay"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
@@ -83,24 +73,11 @@ export function QuickOpen({ t, notes, onPick, onClose }: QuickOpenProps): React.
       <div
         role="dialog"
         aria-label={t('tabs.quickOpen')}
-        style={{
-          width: '88%',
-          maxWidth: '460px',
-          maxHeight: '62%',
-          display: 'flex',
-          flexDirection: 'column',
-          borderRadius: '10px',
-          border: '1px solid var(--dsw-alias-border-l2)',
-          // 浮层材质:与宿主菜单同一套 token + blur(不能只用半透明的 bg-overlay,正文会透过来)
-          background: 'var(--dsw-specific-menu, var(--dsw-alias-bg-overlay))',
-          backdropFilter: 'var(--dsw-menu-backdrop-filter, blur(24px) saturate(140%))',
-          WebkitBackdropFilter: 'var(--dsw-menu-backdrop-filter, blur(24px) saturate(140%))',
-          boxShadow: '0 16px 40px rgba(0,0,0,.28)',
-          overflow: 'hidden',
-        }}
+        className="dsh-notes-quickopen"
       >
         <input
           ref={inputRef}
+          className="dsh-notes-quickopen-input"
           role="combobox"
           aria-label={t('quick.placeholder')}
           aria-expanded="true"
@@ -130,29 +107,16 @@ export function QuickOpen({ t, notes, onPick, onClose }: QuickOpenProps): React.
               pick(index)
             }
           }}
-          style={{
-            flex: '0 0 auto',
-            border: 'none',
-            outline: 'none',
-            padding: '9px 12px',
-            // 顺序要紧:`font` 是简写,会把 font-size 一并重置回继承值 ——
-            // 所以必须写在 fontSize 之前,否则上面那行字号是死的(踩过)
-            font: 'inherit',
-            fontSize: cssSize(13),
-            color: 'var(--dsw-alias-label-primary)',
-            background: 'transparent',
-            borderBottom: '1px solid var(--dsw-alias-border-l1)',
-          }}
         />
         <div
           ref={listRef}
           id="dsh-notes-quick-list"
           role="listbox"
           aria-label={t('tabs.quickOpen')}
-          style={{ flex: '1 1 auto', minHeight: '0', overflow: 'auto', padding: '4px' }}
+          className="dsh-notes-quickopen-list"
         >
           {matches.length === 0 ? (
-            <div role="status" style={{ padding: '10px', fontSize: cssSize(12), color: 'var(--dsw-alias-label-secondary)' }}>
+            <div role="status" className="dsh-notes-quickopen-empty">
               {t('quick.empty')}
             </div>
           ) : (
@@ -161,46 +125,14 @@ export function QuickOpen({ t, notes, onPick, onClose }: QuickOpenProps): React.
                 key={note.id}
                 id={`dsh-notes-quick-${position}`}
                 role="option"
+                className="dsh-notes-quickopen-row"
                 aria-selected={position === index}
                 onMouseEnter={() => setIndex(position)}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => pick(position)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'baseline',
-                  gap: '8px',
-                  padding: '5px 9px',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  background: position === index ? 'var(--dsw-alias-bg-layer-2)' : 'transparent',
-                }}
               >
-                <span
-                  style={{
-                    flex: '1 1 auto',
-                    minWidth: '0',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    fontSize: cssSize(12.5),
-                    color: 'var(--dsw-alias-label-primary)',
-                  }}
-                >
-                  {note.title}
-                </span>
-                <span
-                  style={{
-                    flex: '0 0 auto',
-                    maxWidth: '45%',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    fontSize: cssSize(10.5),
-                    color: 'var(--dsw-alias-label-secondary)',
-                  }}
-                >
-                  {note.relPath}
-                </span>
+                <span className="dsh-notes-quickopen-title">{note.title}</span>
+                <span className="dsh-notes-quickopen-rel">{note.relPath}</span>
               </div>
             ))
           )}

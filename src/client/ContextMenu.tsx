@@ -7,6 +7,8 @@
 
 import React, { useEffect, useRef, useState } from 'react'
 
+import { IconChevron } from './icons'
+
 /** 一条菜单项。 */
 export interface MenuEntry {
   /** 稳定 key。 */
@@ -109,7 +111,7 @@ export function ContextMenu(props: ContextMenuProps): React.ReactElement {
     <div className="dsh-notes-menu" role="menu">
       {entries.map((entry) =>
         entry.separator === true ? (
-          <div key={entry.id} className="dsh-notes-menu-sep" />
+          <div key={entry.id} className="dsh-notes-menu-sep" role="separator" />
         ) : (
           <div
             key={entry.id}
@@ -134,7 +136,8 @@ export function ContextMenu(props: ContextMenuProps): React.ReactElement {
             >
               <span className="dsh-notes-menu-label">{entry.label}</span>
               {entry.shortcut !== undefined ? <span className="dsh-notes-menu-key">{entry.shortcut}</span> : null}
-              {entry.children !== undefined ? <span className="dsh-notes-menu-arrow">›</span> : null}
+              {/* 二级菜单指示:用既有线性图标,不再用文本字形 `›`(那个会跟着字体大小长歪) */}
+              {entry.children !== undefined ? <IconChevron size={12} className="dsh-notes-menu-arrow" /> : null}
             </button>
             {entry.children !== undefined && openSub === entry.id ? (
               <div className="dsh-notes-submenu" ref={submenuRef}>

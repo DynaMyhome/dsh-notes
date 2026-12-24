@@ -72,11 +72,19 @@ import { buildNoteReference, headingBreadcrumb } from './editor/reference'
 import {
   IconBold,
   IconCheck,
+  IconCodeBlock,
+  IconEmbed,
+  IconHr,
   IconHistory,
+  IconImage,
   IconItalic,
+  IconLink,
+  IconMath,
   IconRedo,
+  IconTable,
   IconUndo,
   IconWarn,
+  IconWikiLink,
 } from './icons'
 
 /** 自动保存的静默时长(ms)。 */
@@ -1036,7 +1044,23 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
     math: t('editor.math'),
     wiki: t('editor.wikiLink'),
   }
-  const menuItem = (id: ToolbarMenuActionId): ActionMenuItem =>
+  /**
+   * 「插入」菜单的单色图标列(14px,复用 icons.tsx 的既有外壳与缩放契约)。
+   *
+   * 只给**纯插入动作清单**这一处:8 项同一类动作、没有快捷键可提示、文字长度不一,
+   * 一列等宽图标才有扫读价值。文本格式/段落那些命令项**不铺图标** —— 铺满反而更吵。
+   */
+  const actionIcons: Partial<Record<EditorActionId, React.ReactNode>> = {
+    link: <IconLink />,
+    image: <IconImage />,
+    embed: <IconEmbed />,
+    table: <IconTable />,
+    math: <IconMath />,
+    wiki: <IconWikiLink />,
+    codeBlock: <IconCodeBlock />,
+    hr: <IconHr />,
+  }
+  const menuItem = (id: ToolbarMenuActionId, withIcon = false): ActionMenuItem =>
     id === 'history'
       ? {
           id,
@@ -1047,7 +1071,12 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
             setHistoryOpen(true)
           },
         }
-      : { id, label: actionLabels[id], onSelect: actionHandlers[id] }
+      : {
+          id,
+          label: actionLabels[id],
+          icon: withIcon ? actionIcons[id] : undefined,
+          onSelect: actionHandlers[id],
+        }
   const sectionTitle: Partial<Record<ToolbarMenuGroupId, string>> = {
     format: t('menu.format'),
     heading: t('editor.headingMenu'),
@@ -1066,8 +1095,13 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
    * 由纯模型(toolbar-model.ts)生成菜单分组。
    * @param groups - 要渲染的分组。
    * @param withTitles - 是否显示分组标题(「更多」显示;单组的「插入」不重复标题)。
+   * @param withIcons - 是否给纯插入动作配图标列(只有「插入」菜单要)。
    */
-  const menuSections = (groups: readonly ToolbarMenuGroup[], withTitles: boolean): ActionMenuSection[] =>
+  const menuSections = (
+    groups: readonly ToolbarMenuGroup[],
+    withTitles: boolean,
+    withIcons = false,
+  ): ActionMenuSection[] =>
     groups.map((group) => {
       if (group.id === 'heading') {
         return {
@@ -1079,7 +1113,7 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
       return {
         id: group.id,
         title: withTitles ? sectionTitle[group.id] : undefined,
-        items: group.actions.map(menuItem),
+        items: group.actions.map((id) => menuItem(id, withIcons)),
       }
     })
 
@@ -1290,7 +1324,7 @@ export function EditorPane(props: EditorPaneProps): React.ReactElement {
                   popover === 'heading'
                     ? [{ id: 'heading', items: headingItems() }]
                     : popover === 'insert'
-                      ? menuSections(INSERT_MENU_GROUPS, false)
+                      ? menuSections(INSERT_MENU_GROUPS, false, true)
                       : menuSections(MORE_MENU_GROUPS, true)
                 }
                 onClose={closePopover}
