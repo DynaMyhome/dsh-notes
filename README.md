@@ -282,7 +282,7 @@ P0–P4 全部落地,存储改造完成;v0.9.1 发布版本 `npm test` **424** �
 | v0.7.3 | 历史兜底覆盖 `notes/` 之外的已登记笔记(扫描捕获外部/Python 等写入) | ✅ |
 | v0.8.0 | 网页演示 `embed` 围栏 → 就地沙箱 iframe(2026-11-03 已发布) | ✅ |
 | v0.9.0 | 每栏三态(阅读/预览/源码)与只读防线;自适应工具栏「插入 / 更多」;左栏全文搜索与链接上下文(`/search`、`/links`);错误态/键盘焦点/QuickOpen 可达性;接入维护中心(`maintenance.json` + 维护段,验收 `accepted`:deterministic + behavior passed,21 trials);修复 DSH 0.3+ 下 `/dsh-notes/*` 路由鉴权 403(issue #1);截图保留旧版为已知限制 | ✅ 已发布(2026-12-23；tag [v0.9.0](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.9.0)，发布提交 `4b3e54f`) |
-| v0.9.1 | 浮层家族统一(唯一材质/两级圆角与阴影/行节奏 28-2-5-10、宽度跟内容、分组分隔与插入菜单图标列、Aa 分段控件、QuickOpen 并入面板族);修复 1.5× 字号下窄栏菜单溢出与滚动菜单分隔条被压成 0;`npm test` 424 条;无功能/文案/快捷键/路由/工具变化;几何来自隔离渲染 fixture、未实机走查 | 🚧 待发版(版本元数据已升到 0.9.1,提交/tag/Release 待收尾) |
+| v0.9.1 | 浮层家族统一(唯一材质/两级圆角与阴影/行节奏 28-2-5-10、宽度跟内容、分组分隔与插入菜单图标列、Aa 分段控件、QuickOpen 并入面板族);修复 1.5× 字号下窄栏菜单溢出与滚动菜单分隔条被压成 0;`npm test` 424 条;无功能/文案/快捷键/路由/工具变化;几何来自隔离渲染 fixture、未实机走查 | ✅ 已发布(2026-12-24；tag [v0.9.1](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.9.1)，发布提交 `c9a1f3d`) |
 
 项目规则与硬不变量见 [`AGENTS.md`](AGENTS.md);本项目已启用 project-context 长期记忆(`.agent-context/`)。
 
