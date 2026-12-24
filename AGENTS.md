@@ -458,6 +458,19 @@ Temml 只输出 MathML,而**可拉伸定界符**(`\left\{` / `\begin{cases}` 的
 - **浮层材质**:本主题(open-sea-skin)把所有 `--dsw-alias-bg-*` 都做成了半透明 —— 浮层
   (面板 / 右键菜单 / 弹层 / 提示块)必须配 `--dsw-specific-menu` + `backdrop-filter:
   var(--dsw-menu-backdrop-filter)`(宿主菜单同一套),否则**背后正文穿透可读**(用户审计实测)。
+- **浮层规格只有一处(v0.9.1 起)**:`styles.ts` 顶部的 `FLOAT` 常量是唯一来源 —— 全浮层家族
+  (右键/二级/工作区/动作/表单弹层、纳入管理/历史/回收站/目录选择器等面板、QuickOpen、拖放跟随块、
+  提示块)共用**唯一一条**材质 + 1px 边框规则(宿主菜单 token + `backdrop-filter`,各浮层不得自带
+  background/border);两级圆角(**菜单 9 / 面板 13**,项内 6)、两级阴影(`shadowMenu` /
+  `shadowPanel`)、行节奏 **28 / 2 / 5 / 10**(行高 28 设计值走 `sc()`,容器 5 / 项间 2 / 项左右 10
+  为固定 px)、唯一 hover/选中的中性填充 `color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent)`。
+  **任何新浮层必须进同一套**(不另写行内浮层样式;QuickOpen 已并入 `.dsh-notes-quickopen*` 面板族);
+  `test/float-spec.test.mjs` 的 **11 条**契约守卫守着「只有一套」与「构建产物已同步」。浮层宽度跟内容
+  (`width:fit-content`),下限必须写 `min-width:min(sc(设计值), 可用宽度/边距)` + `box-sizing:border-box`
+  (CSS `min-width` 会压过 `max-width`,`sc()` 在 1.5× 会把下限放大而撑出窄栏);可滚动的 flex 列里
+  1px 分组分隔条必须 `flex:0 0 auto`(否则会被压成 0)。**改浮层几何前先跑 `test/float-spec.test.mjs`**;
+  几何/材质数据来自隔离渲染 fixture(真实 `styles.ts` + 真实组件结构 + 真机菜单 token),**未能在真实
+  已登录 DSH 页面实机走查**(直连停在 `Connect to this Host`,未绕过登录)。
 
 ## 编辑安全(改编辑器前先读这五条,全是踩过的)
 
@@ -706,7 +719,7 @@ Temml 只输出 MathML,而**可拉伸定界符**(`\left\{` / `\begin{cases}` 的
 | `scripts/build-graph.mjs` | 依赖环检查(改完客户端跑一次,要求 `cycles: 0`) |
 | `cordis.patch.yml` | 安装进 profile 的 bundle patch(插入一行) |
 | `maintenance.json` | 维护中心声明(specVersion `1.0`;`kind:["dsh-plugin"]`;`surfaces[0]` 声明 `package:dsh-notes`/`entrypoint:lib/index.js`/真实注册的 `tools:["knowledge"]`);`package.json.files` 随包发布;不声明任何自建反馈工具 |
-| `test/` | `node --test` 单测(**413 条**,2026-12-23 v0.9.0 发布实测):已有 `store`(存储纯函数 + **相对路径往返/搬迁**)、`store-scope`(迁移/搬走工作区/只读/回收站/`.dsh-notes` 不被扫)、`service-scan-time`(**真 version token** 的时间排序)、`service-save-eol`(**行尾保真**)、`service-scan-roots`(扫描根的边界)、`browse-path` / `scan-sort` / `frontmatter`(CRLF 坐标) / `click-hit`(软换行落点)、`table-model`(表内插删行列)、`service-persist`(落盘去重/抗中毒)、`locale-guard`(双语文案守卫)、`platform-paths`(**跨平台路径方言 / 保留设备名靶子**,喂 Win32 输入)、`history`(历史纯逻辑)、`service-history`(**V1→V2→V3→V4 连写 / 去重 / 扫描兜底 / `notes/` 之外的已登记笔记 / 没有 `notes/` 时不误删 / 越界文件名 / 超大文件**)、`index-hook`(**装配契约:钩子必须放行 `next()`、读盘失败也不能打断写入**)、`service-stat`(版本探针)、`math-font`(公式字体栈 + 构建产物同步)、`diff`(最小改动)、`image-size`(图片尺寸缓存)、`embed-model` / `embed-size`(网页演示的纯逻辑)、`service-embed`(**演示取数的工作区边界/扩展名/禁用开关**);v0.9.0 新增/扩展(12 个新文件共 85 条 + `routes` 扩展):`editor-toolbar-model`(旧 22 动作+菜单覆盖)、`menu-nav`、`reading-mode`(三态/旧布局持久化)、`reading-state`(真实 CM6 State 只读行为,esbuild 打包生产扩展)、`links`(纯解析/分组)、`service-links`(Host 反链/出链/范围/只读/无缓存)、`service-search`(Host 检索/边界/截断/只读/无缓存)、`search-panel`、`link-panel`、`jump-panel-format`、`api-search-links`、`search-links-bench`(100/500 篇诊断耗时,只打印诊断、**不设耗时断言**,不是性能门禁);**issue #1 修复新增 `test/routes-auth.test.mjs` 8 条**(已由根 Agent 在真实已登录 Desktop 验证 Notes 树恢复显示 9 篇/3 分类并打开笔记;相关 21 条与全量 413 条通过,计数计入上面的 413) |
+| `test/` | `node --test` 单测(**424 条**,2026-12-24 v0.9.1 发布实测):已有 `store`(存储纯函数 + **相对路径往返/搬迁**)、`store-scope`(迁移/搬走工作区/只读/回收站/`.dsh-notes` 不被扫)、`service-scan-time`(**真 version token** 的时间排序)、`service-save-eol`(**行尾保真**)、`service-scan-roots`(扫描根的边界)、`browse-path` / `scan-sort` / `frontmatter`(CRLF 坐标) / `click-hit`(软换行落点)、`table-model`(表内插删行列)、`service-persist`(落盘去重/抗中毒)、`locale-guard`(双语文案守卫)、`platform-paths`(**跨平台路径方言 / 保留设备名靶子**,喂 Win32 输入)、`history`(历史纯逻辑)、`service-history`(**V1→V2→V3→V4 连写 / 去重 / 扫描兜底 / `notes/` 之外的已登记笔记 / 没有 `notes/` 时不误删 / 越界文件名 / 超大文件**)、`index-hook`(**装配契约:钩子必须放行 `next()`、读盘失败也不能打断写入**)、`service-stat`(版本探针)、`math-font`(公式字体栈 + 构建产物同步)、`diff`(最小改动)、`image-size`(图片尺寸缓存)、`embed-model` / `embed-size`(网页演示的纯逻辑)、`service-embed`(**演示取数的工作区边界/扩展名/禁用开关**);v0.9.0 新增/扩展(12 个新文件共 85 条 + `routes` 扩展):`editor-toolbar-model`(旧 22 动作+菜单覆盖)、`menu-nav`、`reading-mode`(三态/旧布局持久化)、`reading-state`(真实 CM6 State 只读行为,esbuild 打包生产扩展)、`links`(纯解析/分组)、`service-links`(Host 反链/出链/范围/只读/无缓存)、`service-search`(Host 检索/边界/截断/只读/无缓存)、`search-panel`、`link-panel`、`jump-panel-format`、`api-search-links`、`search-links-bench`(100/500 篇诊断耗时,只打印诊断、**不设耗时断言**,不是性能门禁);**issue #1 修复新增 `test/routes-auth.test.mjs` 8 条**(已由根 Agent 在真实已登录 Desktop 验证 Notes 树恢复显示 9 篇/3 分类并打开笔记;相关 21 条与全量 413 条通过,计数计入上面的 424);v0.9.1 新增 `test/float-spec.test.mjs` **11 条**(浮层 `FLOAT` 规格/唯一材质/两级圆角与阴影/行节奏/唯一 hover/1px 分隔条/分组分隔与插入图标列/QuickOpen 无行内样式/窄栏不溢出/构建产物已同步,计数计入上面的 424) |
 
 ## 维护中心接入(v0.9.0 起;改维护声明前先读)
 
@@ -760,14 +773,18 @@ Temml 只输出 MathML,而**可拉伸定界符**(`\left\{` / `\begin{cases}` 的
     后因插件 watcher/timer 未即时退出,由编排器宽限 2.5s 终止;21/21 均有 `final` 且
     `finalReason.kind=completed`。清理已完成并验证(临时副本/收件箱/进程已删,生产收件箱/设置/
     产品代码未改,GitHub 写入 0)。
+- **v0.9.1 维护口径(2026-12-24)**:本轮只改客户端浮层样式/图标/几何与 `lib/client.js` 重建并升版本;
+  `maintenance.json`、声明 `surfaces`/`tools` 与 `manifestHash`(7c53ef…)均未变。**v0.9.0 那轮的 21 条
+  行为 trial 仍是现行维护声明的生效证据;本轮没有新增行为试验** —— 不要把 v0.9.0 的 trial 说成覆盖了
+  v0.9.1 的浮层 UI 代码,也不要把隔离渲染 fixture 当成真实已登录 DSH 页面的实机走查。
 
 ## 发布、仓库与市场(改仓库外观 / 发版前先读)
 
 | 事实 | 值 |
 | --- | --- |
 | 仓库 | `DynaMyhome/dsh-notes` —— **2026-10-02 起 public**,已加 `dsh-plugin` topic |
-| 版本线 | v0.5.0(2026-10-01 规范化)→ v0.5.1(README 图文版 + 截图声明)→ v0.5.2(平台兼容)→ v0.6.0(漏声明的 peer)→ **v0.7.0**(历史回退 + 外部改动实时同步 + 图题公式,2026-10-04)→ v0.7.1(公式字体,2026-10-05)→ **v0.7.2**(外部改动不丢位置 + 图片预留尺寸,2026-10-09)→ v0.7.3(历史兜底覆盖 `notes/` 之外的已登记笔记,2026-10-24)→ **v0.8.0**(网页演示 `embed` 围栏 → 沙箱 iframe,2026-11-03);**v0.8.0 已于 2026-11-03 推送**(tag `v0.8.0` → commit `43f0fef`);**v0.7.1 / v0.7.2 / v0.7.3 的改动一并包含在这一个 commit 里,没有单独打 tag** → **v0.9.0**(阅读/预览/源码三态与只读阅读视图 + 自适应工具栏/菜单 + 左栏全文搜索/链接上下文 + 维护接入 + 错误态/可达性 + **DSH 0.3+ 路由鉴权 403 修复(issue #1)**,2026-12-23);**v0.9.0 已于 2026-12-23 推送**(annotated tag `v0.9.0` → commit `4b3e54f`,Release [v0.9.0](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.9.0)) |
-| tag / Release | 一版一个 annotated tag + GitHub Release,body 取 CHANGELOG 对应段;**v0.8.0 已于 2026-11-03 推送**(tag `v0.8.0` → commit `43f0fef`,Release [v0.8.0](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.8.0));**v0.7.0 已于 2026-10-04 推送**(tag `v0.7.0` → commit `c273cd1`,Release [v0.7.0](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.7.0));v0.5.1 / v0.5.2 已于 2026-10-02 补齐;**v0.9.0 已于 2026-12-23 推送并发布**(annotated tag `v0.9.0` → commit `4b3e54f`,Release [v0.9.0](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.9.0),正文取 CHANGELOG v0.9.0 段);GitHub issue #1 已在该 Release 说明并关闭(2026-12-23,state `CLOSED`) |
+| 版本线 | v0.5.0(2026-10-01 规范化)→ v0.5.1(README 图文版 + 截图声明)→ v0.5.2(平台兼容)→ v0.6.0(漏声明的 peer)→ **v0.7.0**(历史回退 + 外部改动实时同步 + 图题公式,2026-10-04)→ v0.7.1(公式字体,2026-10-05)→ **v0.7.2**(外部改动不丢位置 + 图片预留尺寸,2026-10-09)→ v0.7.3(历史兜底覆盖 `notes/` 之外的已登记笔记,2026-10-24)→ **v0.8.0**(网页演示 `embed` 围栏 → 沙箱 iframe,2026-11-03);**v0.8.0 已于 2026-11-03 推送**(tag `v0.8.0` → commit `43f0fef`);**v0.7.1 / v0.7.2 / v0.7.3 的改动一并包含在这一个 commit 里,没有单独打 tag** → **v0.9.0**(阅读/预览/源码三态与只读阅读视图 + 自适应工具栏/菜单 + 左栏全文搜索/链接上下文 + 维护接入 + 错误态/可达性 + **DSH 0.3+ 路由鉴权 403 修复(issue #1)**,2026-12-23);**v0.9.0 已于 2026-12-23 推送**(annotated tag `v0.9.0` → commit `4b3e54f`,Release [v0.9.0](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.9.0)) → **v0.9.1**(浮层家族统一:材质/圆角/阴影/行节奏收敛、菜单宽度跟内容、Aa 分段控件、QuickOpen 并入面板族 + 两个窄栏/分隔条缺陷修复,2026-12-24;版本元数据/文档已同步,待发布回填 commit/tag/Release) |
+| tag / Release | 一版一个 annotated tag + GitHub Release,body 取 CHANGELOG 对应段;**v0.8.0 已于 2026-11-03 推送**(tag `v0.8.0` → commit `43f0fef`,Release [v0.8.0](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.8.0));**v0.7.0 已于 2026-10-04 推送**(tag `v0.7.0` → commit `c273cd1`,Release [v0.7.0](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.7.0));v0.5.1 / v0.5.2 已于 2026-10-02 补齐;**v0.9.0 已于 2026-12-23 推送并发布**(annotated tag `v0.9.0` → commit `4b3e54f`,Release [v0.9.0](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.9.0),正文取 CHANGELOG v0.9.0 段);GitHub issue #1 已在该 Release 说明并关闭(2026-12-23,state `CLOSED`);**v0.9.1 待发布**(浮层家族统一补丁,待发布回填 commit/tag/Release) |
 | 推送凭据 | 本机 `origin` 是 **SSH**(`git@github.com:…`),但 Windows 侧**没有可用的 ssh-agent/key**(`Permission denied (publickey)`);`gh` 已以 `Phy-D` 登录(HTTPS 协议),所以推送走 `git -c credential.helper='!gh auth git-credential' push https://github.com/DynaMyhome/dsh-notes.git master`(WSL 侧仍可用 SSH) |
 | 对外的发布面 | 不是 npm(`private: true`,从不发布)——**git 仓库本身就是发布面**:README、`docs/images/`、`screenshots.json` |
 | 市场投稿 | [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 的收录材料(条目 YAML + 逐条依据 + 分类依据 + 重拍配方)在工作区 `docs/dsh-notes-市场收录材料.md`(**仓库外**);**原 PR [awesome-dsh-plugin#6389](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/6389) 已于 2026-10-15 合并**(`data/plugins/DynaMyhome__dsh-notes.yml` 已在 main);v0.8.0 的 `embed` 能力走**新 PR [#11736](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/11736)**(fork 分支 `update-dsh-notes-embed`,只改同一个条目文件,READMEs 由 main 重新生成) |
@@ -777,11 +794,12 @@ Temml 只输出 MathML,而**可拉伸定界符**(`\left\{` / `\begin{cases}` 的
 重拍配方在那个材料文件里(视口 1920×1080、右栏拖到面板左缘 `x=703`、裁 `(703,0,1920,1028)`、
 中文界面、回收站面板里那行绝对路径要抹掉)。
 
-**v0.9.0 截图现状(2026-12-23)**:`docs/images/01`–`08` 仍是 **v0.8.0 及更早版本**的真实界面旧图:
+**v0.9.0 / v0.9.1 截图现状(2026-12-24)**:`docs/images/01`–`08` 仍是 **v0.8.0 及更早版本**的真实界面旧图:
 01–05 显示旧的一行工具栏与旧标签条,06–08 也带旧标签条和只有「文件 / 大纲」的左栏,
-都不含阅读模式、新「插入 / 更多」工具栏、搜索/链接面板。README 已把整段明确标注为**旧版截图**,
+都不含阅读模式、新「插入 / 更多」工具栏、搜索/链接面板,也不含 v0.9.1 的浮层材质/圆角/行节奏统一。
+README 已把整段明确标注为**旧版截图**,
 不声称是当前 UI。GitHub issue #1(403) 已修复并经根 Agent 在真实已登录 Desktop 验证 Notes 树恢复
-显示 9 篇 / 3 分类并打开笔记(未改客户端/未重启)。**截图保留旧版作为 v0.9.0 的已知展示限制,
+显示 9 篇 / 3 分类并打开笔记(未改客户端/未重启)。**截图保留旧版作为 v0.9.0 / v0.9.1 的已知展示限制,
 不阻塞发布**;后续桌面空闲时再按上面同一配方重拍替换 **全部 8 张同名覆盖**
 (至少 01/02/04/05 必须体现新工具栏/三态,06–08 等面板图也带新左栏/标签条;`screenshots.json`
 保持 1–8 张、相对路径、不以 `/` 开头、不含 `..`,契约与顺序不变)。本轮**不伪造、不覆盖**截图;

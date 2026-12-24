@@ -3,6 +3,73 @@
 本插件按 [语义化版本](https://semver.org/lang/zh-CN/) 打 tag;`v0.2.0` 是**首个带 tag 的发布**
 (0.1.0 是开发期的初始版本,当时没有打 tag,仓库里也没有 release)。
 
+## v0.9.1 — 浮层家族统一:材质/圆角/阴影/行节奏收敛,菜单宽度跟内容(2026-12-24)
+
+### 动机
+
+同一屏里原本存在**两套浮层皮肤**:右键菜单/二级菜单走 `bg-layer-2` 硬底,动作菜单/表单弹层/面板走
+`bg-overlay` + blur;圆角 8/10/14 混用、阴影多种强度、hover 有「label 9% 混合」与 `layer-2` 两套。
+动作菜单与右键菜单在窄侧栏里还固定 260px 宽,短文案显得空、大字下又容易溢出。
+
+### 浮层家族统一(只有一份规格)
+
+- 材质收敛成**唯一一条规则**(`styles.ts` 顶部的 `FLOAT` 常量 + 全家族选择器):右键/二级/工作区/动作/
+  表单弹层、纳入管理/历史/回收站/目录选择器等面板、快速打开、拖放跟随块与提示块共用宿主菜单 token
+  (`--dsw-specific-menu` + `backdrop-filter`)与 1px `border-l2`;各浮层不再自带 background/border。
+- 圆角由 8/10/14 收敛为**菜单 9 / 面板 13**(项内 6);阴影由**六种 → 两级**
+  (`shadowMenu: 0 8px 24px rgba(0,0,0,.18)` 用于菜单族,`shadowPanel: 0 20px 56px rgba(0,0,0,.26)`
+  用于面板族);hover/选中的中性填充由两套收敛为一条
+  `color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent)`。
+- 行节奏统一为 **28 / 2 / 5 / 10**:行高 28(设计值走 `sc()` 随字号缩放)、项间距 2、容器内边距 5、
+  项左右 10(后三者固定 px);去掉 line-height/padding 随字体度量漂移导致的「某行更高、空隙忽大忽小」。
+- **菜单宽度跟内容走**(`width:fit-content`)并保留族内下限:插入菜单参考宽 **271.8 → 188**,
+  右键菜单 **207.8 → 184**,`Aa` 字号面板 **241.8 → 228**;动作菜单/右键/子菜单/工作区菜单同步收紧。
+- 动作菜单的两个分组之间统一加 1px `.dsh-notes-menu-sep`(与右键菜单同一条规则,带 `role="separator"`);
+  **「插入 ▾」**的 8 项加 **14px 单色图标列**(复用 `icons.tsx`,只有插入清单有;命令面板不铺图标),
+  图标在容器 ≤229px 时收起。右键/二级菜单的展开指示由文本字形 `›` 换成既有线性 `IconChevron`(12px)。
+  `Aa` 五档预设改为整组一个浅底胶囊的**分段控件**(选中项用底色 + 字重,不再各带描边)。
+- **快速打开并入面板族**:原来写在 `QuickOpen.tsx` 里的框/阴影/圆角/行样式内联样式全部移入
+  `styles.ts` 的 `.dsh-notes-quickopen*`(约减去 90 行内联样式),改为面板族圆角 13 + 面板阴影 +
+  同一材质/ hover 规则;其 `role=dialog/combobox/listbox/option`、过滤与键盘逻辑未动。
+
+### 修复的两个真缺陷
+
+- **1.5× 字号下窄栏菜单溢出**:`sc()` 会把 `min-width` 下限一并放大 1.5 倍,而 CSS 的 `min-width` 会压过
+  `max-width` —— 单写 `min-width:sc(188)` 时 210px 侧栏下菜单会向右撑出约 90px。现在每个浮层的下限都写成
+  `min-width:min(sc(设计值),calc(100vw/100% - 可用边距))`,并配 `box-sizing:border-box`,让 min/max 约束
+  整个盒子(含 padding + 1px 边框);`Aa` 面板故意保留固定 `sc(228)` 下限(不与视口相减)。
+- **滚动时分组分隔线消失**:动作菜单是 `overflow-y:auto` 的 flex 列,内容超过 `max-height` 时 1px 分隔条
+  会被 flex 压成 0;`.dsh-notes-menu-sep` 加 `flex:0 0 auto` 后滚动中保持 1px 可见。
+
+### 非目标(本版没有做的事)
+
+- **无功能、文案、快捷键、路由、工具变化**:既有 `role/aria` 属性、方向键/Home/End 导航、Esc 关闭并归还
+  焦点、QuickOpen 的 dialog/combobox 语义与过滤逻辑、全部快捷键、ZH/EN 字典键均未改(没有新增可见文案);
+  `maintenance.json` 与 `knowledge` 工具/任何 Host 路由也未改。改动只在样式/几何/图标映射、客户端构建产物
+  与浮层契约测试。
+
+### 验证与边界
+
+- `npm test`:**424 / 424 全绿**(v0.9.0 基线 413 + 新增 `test/float-spec.test.mjs` **11 条**),
+  0 fail / 0 skipped。`float-spec` 守着:唯一材质规则、各浮层不自带 background/border、两级圆角/阴影、
+  `FLOAT` 常量与文档一致、行节奏不随字体漂移、唯一 hover、1px 分隔条 `flex:0 0 auto`、分组分隔与插入图标列、
+  QuickOpen 不含自写浮层样式、构建产物已同步、窄栏 `min()` + border-box。
+- `node scripts/build-graph.mjs`:**files 49, cycles 0**;`node --check lib/index.js` 与
+  `node --check lib/client.js` 均通过;`git diff --check -- . ':!lib/client.js'` 干净,
+  `git diff --check -- lib/client.js` 也退出 0(本次 `npm run build` 产物字节与 HEAD 一致,未重写生成物)。
+- **验证边界(如实记录)**:菜单宽度、圆角/阴影/hover、窄栏与分隔条等几何/材质数据来自**隔离渲染
+  fixture**(真实 `styles.ts` + 真实组件结构 + 真机菜单 token),**未能在真实已登录的 DSH 页面里实机
+  走查** —— 直连停在 `Connect to this Host`,没有绕过登录;真实主题 token 下的最终观感与交互需后续
+  实机复核。`npm run build` 产物字节与发布前一致(版本号只在 `package.json`/lock,不进 bundle)。
+
+### 维护验收口径(不要扩大解释)
+
+- 本轮 `maintenance.json`、其 `surfaces`/`tools` 与 `manifestHash`
+  (`7c53ef776dd8c4416f4a2426ad85b7d32d72ec3a1486603ce3e273655c53acf7`)均未变;维护中心状态仍为
+  `accepted`,v0.9.0 那轮的 **21 条行为 trial 仍是生效证据**(确定性/行为 passed 是维护声明接入的验收)。
+- **本轮没有新增行为试验**;这些 trial 验证的是维护接入与反馈行为,**不覆盖 v0.9.1 的浮层 UI 代码**,
+  也不能用它们声称本版 UI 已实机验收。
+
 ## v0.9.0 — 三态阅读视图、全文搜索与链接上下文,自适应工具栏,接入维护中心并修复 DSH 0.3+ 路由鉴权 403(2026-12-23)
 
 ### 新功能

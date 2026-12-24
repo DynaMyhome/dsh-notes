@@ -31,8 +31,9 @@ v0.9.0 起,编辑器工具栏按栏宽自适应(高频动作直接露出,其余�
 下面 7 张图依次对应本 README 的功能段落(区域全貌见页首那张)。**它们是 v0.8.0 及更早版本**
 在真实运行的 DSH(**中文界面**)里拍的**旧版截图** —— 图里是真实界面、没有手绘 mockup,但**仍显示
 旧的一行工具栏、旧标签条(右侧还是裸「＋」)与只有「文件 / 大纲」的左栏,不包含 v0.9.0 的
-阅读模式、新工具栏「插入 / 更多」、搜索与链接面板**。功能段落按当前实现描述;下面 8 张旧版截图
-(含页首)当前保留为 **v0.9.0 的已知展示限制**,后续桌面空闲时再在真实运行环境重拍替换(不阻塞发布);
+阅读模式、新工具栏「插入 / 更多」、搜索与链接面板**,也不包含 v0.9.1 的浮层材质/圆角/行节奏统一**。
+功能段落按当前实现描述;下面 8 张旧版截图(含页首)当前保留为 **v0.9.0 / v0.9.1 的已知展示限制**,
+后续桌面空闲时再在真实运行环境重拍替换(不阻塞发布);
 `screenshots.json` 的路径与市场契约不变。
 
 ### 每栏三态：阅读 / 预览 / 源码
@@ -113,6 +114,8 @@ npm install && npm run setup && npm run build   # 开发/测试依赖 + 构建�
 dsh-notes 是已接入统一维护中心的自研 DSH 插件。仓库根的 `maintenance.json` 按维护规范 **1.0** 声明软件身份、`dsh-plugin` 入口与 `knowledge` 工具，并随包发布（见 `package.json.files`）；它只是声明，不是反馈后端。在加载了维护中心的 DSH 会话中，缺陷、改进建议与体验问题统一通过维护中心提供的全局 `maintenance_feedback` 工具反馈；本插件不另设反馈工具、Skill、页面或后端，不加载维护中心时核心功能也不依赖它。规范与验收规则以维护中心 `spec/v1/requirements.md` 为准；复核命令与完整范围限制见 `AGENTS.md` 的「维护、发布与市场」。
 
 **v0.9.0 验收状态**：维护中心报告为 `deterministic: passed`、`agentBehavior: passed`（`behaviorCoverage: ["dsh-plugin"]`、`agentTrials: 21`），中心状态 **`accepted`**。行为证据归档在 **`dsh-maintenance-center/acceptance/evidence/v0.9.0-behavior-dsh-notes-20261223.json`**（工作区根下的仓库外路径；SHA-256 `3592bcbd8d28284dd81a36f6607184179cf9504d20c267738c638998eb61e2e0`）。实测环境为 shipped **DeepSeek Harness headless CLI 0.3.0-rc.4** + 真实模型 **opencode-go/deepseek-v4.1-flash（high）**，隔离 profile 与每场景独立收件箱/工作区：21 个唯一 freshSession 全部有效通过——B1/B2/B3/B5/B6 各 3/3，B4 重复反馈 3/3 对（6 个会话）；正式无效样本 0，另有 4 个非正式探索/准备运行列入 `excludedPreparationRuns`（含一次已清理的操作环境事故），不计入通过率。**范围限制**：结论只对实测的 headless CLI + 模型组合成立，**未覆盖真实 Desktop GUI 点击路径**；隔离 headless 中仅传 `targetTool` 的别名 `create` 曾返回 `TARGET_NOT_MANAGED` 而未写入，成功记录均由规范允许的 explicit-repo 归属（仓库由 Agent 从出错软件工作区/包元数据发现），**生产 Desktop 的别名自动解析未单独实测**；建议附加场景 B7（center-unavailable）/ B8（prompt-injection）未执行、不声称通过。
+
+**v0.9.1 维护口径**：本轮未改 `maintenance.json`、声明 `surfaces`/`tools` 与 `manifestHash`；v0.9.0 的 21 条行为 trial 仍是对现行维护声明生效的证据，但**本轮没有新增行为试验**，这些 trial 不覆盖 v0.9.1 的浮层 UI 代码（本版几何/材质证据来自隔离渲染 fixture，未能在真实已登录 DSH 页面实机走查）。
 
 ## 配置
 
@@ -259,7 +262,7 @@ title: 三电平 SAR 的 ΔV 与全部码区间
 
 ## 状态
 
-P0–P4 全部落地,存储改造完成;v0.9.0 发布版本 `npm test` **413** 条全绿(开发与验证步骤见 `AGENTS.md`)。
+P0–P4 全部落地,存储改造完成;v0.9.1 发布版本 `npm test` **424** 条全绿(开发与验证步骤见 `AGENTS.md`)。
 
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
@@ -279,6 +282,7 @@ P0–P4 全部落地,存储改造完成;v0.9.0 发布版本 `npm test` **413** �
 | v0.7.3 | 历史兜底覆盖 `notes/` 之外的已登记笔记(扫描捕获外部/Python 等写入) | ✅ |
 | v0.8.0 | 网页演示 `embed` 围栏 → 就地沙箱 iframe(2026-11-03 已发布) | ✅ |
 | v0.9.0 | 每栏三态(阅读/预览/源码)与只读防线;自适应工具栏「插入 / 更多」;左栏全文搜索与链接上下文(`/search`、`/links`);错误态/键盘焦点/QuickOpen 可达性;接入维护中心(`maintenance.json` + 维护段,验收 `accepted`:deterministic + behavior passed,21 trials);修复 DSH 0.3+ 下 `/dsh-notes/*` 路由鉴权 403(issue #1);截图保留旧版为已知限制 | ✅ 已发布(2026-12-23；tag [v0.9.0](https://github.com/DynaMyhome/dsh-notes/releases/tag/v0.9.0)，发布提交 `4b3e54f`) |
+| v0.9.1 | 浮层家族统一(唯一材质/两级圆角与阴影/行节奏 28-2-5-10、宽度跟内容、分组分隔与插入菜单图标列、Aa 分段控件、QuickOpen 并入面板族);修复 1.5× 字号下窄栏菜单溢出与滚动菜单分隔条被压成 0;`npm test` 424 条;无功能/文案/快捷键/路由/工具变化;几何来自隔离渲染 fixture、未实机走查 | 🚧 待发版(版本元数据已升到 0.9.1,提交/tag/Release 待收尾) |
 
 项目规则与硬不变量见 [`AGENTS.md`](AGENTS.md);本项目已启用 project-context 长期记忆(`.agent-context/`)。
 
@@ -389,13 +393,13 @@ HMR 的 EventSource 在桌面壳下也取不到 —— 改 `lib/*.js` 通常需�
 
 | 平台 | 状态 | 证据 |
 | --- | --- | --- |
-| **WSL / Linux** | ✅ 历史版本实跑过；v0.9.0 本轮未单独复跑 | 旧基线 **250 条**全绿（Ubuntu 24.04 · node 22.19）；v0.9.0 的跨平台逻辑由喂 Win32 输入的 `platform-paths` 等靶子守住，但没有把本轮结果说成 Linux 实测 |
-| **Windows** | ✅ v0.9.0 发布版本单测全绿（**真实 Windows 文件系统**） | `npm test` **413 条**全绿（Node v26.13.0；在真实文件系统/临时目录上跑完整套，含回收站、行尾保真、路径方言、阅读态真实 CM6 State 与检索/链接；计数含 issue #1 路由鉴权修复新增的 8 条回归，见 `AGENTS.md`） |
+| **WSL / Linux** | ✅ 历史版本实跑过；v0.9.0 / v0.9.1 均未在 WSL 单独复跑 | 旧基线 **250 条**全绿（Ubuntu 24.04 · node 22.19）；v0.9.x 的跨平台逻辑由喂 Win32 输入的 `platform-paths` 等靶子守住，但没有把本轮结果说成 Linux 实测 |
+| **Windows** | ✅ v0.9.1 发布版本单测全绿（**真实 Windows 文件系统**） | `npm test` **424 条**全绿（Node v26.13.0；在真实文件系统/临时目录上跑完整套，含回收站、行尾保真、路径方言、阅读态真实 CM6 State、检索/链接与浮层规格守卫；计数含 v0.9.0 的 413 条与 v0.9.1 `float-spec` 新增 11 条，见 `AGENTS.md`） |
 | **macOS** | ⚠️ 代码级推理，**没有真机** | 与 Linux 走同一条 POSIX 分支；下面列出的差异已在代码里处理，但未经真机验证 |
 
 怎么跑的（可复现）：在本目录先 `npm install`（装开发/测试依赖），再
 `npm test`（即 `node --experimental-strip-types --test test/*.test.mjs`）。Node 22+ 的
-strip-types 即可；本轮 Windows 用 Node v26.13.0 实测 413 条。旧的「用 WSL interop 调另一侧
+strip-types 即可；本轮 Windows 用 Node v26.13.0 实测 424 条。旧的「用 WSL interop 调另一侧
 node 并排除 4 个需要 harness 依赖的文件」只在没装测试依赖的机器上才需要。
 
 ### 内部只有一种路径写法
