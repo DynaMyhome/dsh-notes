@@ -3,6 +3,19 @@
 本插件按 [语义化版本](https://semver.org/lang/zh-CN/) 打 tag;`v0.2.0` 是**首个带 tag 的发布**
 (0.1.0 是开发期的初始版本,当时没有打 tag,仓库里也没有 release)。
 
+## v0.9.2 — 放宽 DSH 版本声明上界(兼容 0.4)(2026-12-28)
+
+### 变更
+
+- `peerDependencies` 与 `devDependencies` 里的 `@deepseek-ai/dsh-tools` 上界由 `<0.3.0` 放宽到 `<0.5.0-0`,
+  让 DSH 0.4 的插件兼容门禁不再把整个插件行禁用(`disabling profile plugin row …`)。
+- 版本升至 `0.9.2`,根 `package.json` 与 `package-lock.json` 同步。
+
+### 验证与边界
+
+- `npm test` 全绿(424 / 424,0 fail / 0 skipped),与 v0.9.1 基线同一条。
+- 本版**没有功能、文案、样式改动**,只放宽版本声明;0.4 下的界面行为仍需后续实机复核。
+
 ## v0.9.1 — 浮层家族统一:材质/圆角/阴影/行节奏收敛,菜单宽度跟内容(2026-12-24)
 
 ### 动机
