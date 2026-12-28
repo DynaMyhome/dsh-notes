@@ -54,11 +54,11 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.4",
-    "@deepseek-ai/dsh-tools": ">=0.1.0-rc.7 <0.3.0",
+    "@deepseek-ai/dsh-tools": ">=0.1.0-rc.7 <0.5.0-0",
     "@deepseek-ai/schemastery": "^3.18.4"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-tools": ">=0.1.0-rc.7 <0.3.0",
+    "@deepseek-ai/dsh-tools": ">=0.1.0-rc.7 <0.5.0-0",
     "@deepseek-ai/schemastery": "^3.18.4"
   }
 }
